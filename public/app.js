@@ -628,9 +628,10 @@ function sharePool(p) {
 function adminSheet() {
   const has = !!AUTH.admin;
   sheet(`<h3>Admin</h3><p>${has ? `Your account (${esc(myEmail())}) is an admin: you can create pools, run every pool as commissioner and edit records, on any phone you sign in on.` : 'Enter the admin key once and your account becomes an admin on every device you sign in on.'}</p>
-    ${has ? '<button class="btn block ghost" id="adOff">Remove admin from my account</button>' : '<input class="field" id="adKey" autocapitalize="off" autocomplete="off" placeholder="Admin key"><button class="btn block" id="adOk" style="margin-top:12px">Unlock</button>'}`, (sh) => {
+    ${has ? '<button class="btn block" id="adPics" style="margin-bottom:10px">🖼️ Player pictures</button><button class="btn block ghost" id="adOff">Remove admin from my account</button>' : '<input class="field" id="adKey" autocapitalize="off" autocomplete="off" placeholder="Admin key"><button class="btn block" id="adOk" style="margin-top:12px">Unlock</button>'}`, (sh) => {
     const ok = $('#adOk', sh);
     if (ok) ok.onclick = async () => { try { const d = await api('/api/me', { method: 'POST', body: { action: 'claimadmin', adminKey: $('#adKey', sh).value.trim() } }); AUTH.admin = !!d.admin; store.set('isAdmin', AUTH.admin); closeSheet(); toast('Admin unlocked'); render(); } catch (e) { toast(e.message); } };
+    const pics = $('#adPics', sh); if (pics) pics.onclick = () => adminPicsSheet();
     const off = $('#adOff', sh); if (off) off.onclick = async () => { try { await api('/api/me', { method: 'POST', body: { action: 'dropadmin' } }); } catch (e) {} AUTH.admin = false; store.set('isAdmin', false); store.set('adminKey', null); closeSheet(); toast('Admin removed'); render(); };
   });
 }
@@ -723,9 +724,9 @@ function drawDraft(pv, p, field, prev) {
   const byPick = Object.fromEntries(p.picks.map((x) => [x.n, x]));
   const taken = new Set(p.picks.map((x) => x.team));
   const canPick = onClock != null && (me === onClock || admin);
-  const orderHTML = `<div class="lbl" style="margin-top:4px">Draft order</div><div class="order" id="ordr">${p.order.map((mi, i) => `<div class="slot ${fresh ? 'reveal' : ''}" style="animation-delay:${i * 280}ms"><span class="n">${i + 1}</span><span class="nm">${esc(p.members[mi])}</span><span class="pp">picks ${i + 1} & ${total - i}</span></div>`).join('')}</div>`;
+  const orderHTML = `<div class="lbl" style="margin-top:4px">Draft order</div><div class="order" id="ordr">${p.order.map((mi, i) => `<div class="slot ${fresh ? 'reveal' : ''}" style="animation-delay:${i * 280}ms"><span class="n">${i + 1}</span>${av(p.members[mi], 26)}<span class="nm">${esc(p.members[mi])}</span><span class="pp">picks ${i + 1} & ${total - i}</span></div>`).join('')}</div>`;
   const clock = onClock != null
-    ? `<div class="clock"><div class="k">ON THE CLOCK · PICK ${n} OF ${total}</div><h3>${esc(p.members[onClock])}${me === onClock ? ' — that’s you!' : ''}</h3><p>${field.length ? (canPick ? 'Tap a team below to draft it.' : `Waiting for ${esc(p.members[onClock])}…`) : 'The draft opens once the playoff bracket is set (mid-April).'}</p></div>`
+    ? `<div class="clock"><div class="k">ON THE CLOCK · PICK ${n} OF ${total}</div><h3>${av(p.members[onClock], 30)} ${esc(p.members[onClock])}${me === onClock ? ' — that’s you!' : ''}</h3><p>${field.length ? (canPick ? 'Tap a team below to draft it.' : `Waiting for ${esc(p.members[onClock])}…`) : 'The draft opens once the playoff bracket is set (mid-April).'}</p></div>`
     : `<div class="clock" style="background:linear-gradient(135deg,rgba(48,209,88,.3),rgba(48,209,88,.05));box-shadow:inset 0 0 0 1px rgba(48,209,88,.45)"><div class="k" style="color:#8ef0a7">DRAFT COMPLETE</div><h3>All ${total} teams are spoken for</h3><p>Head to the Bracket tab to follow every series.</p></div>`;
   const boardHTML = `<div class="lbl">Board</div><div class="board16">${Array.from({ length: total }, (_, i) => { const k = i + 1, pk = byPick[k], who = p.members[ownerOfPick(p, k)]; return `<div class="pk ${k === n ? 'now' : ''} ${pk && prev && !prev.picks.find((x) => x.n === k) ? 'new' : ''}"><span class="n">${k}</span>${pk ? `<img src="${nhlLogo(pk.team)}" alt="">` : ''}<span class="who">${pk ? esc(pk.team) + ' · ' : ''}<span style="color:var(--dim)">${esc(who)}</span></span></div>`; }).join('')}</div>`;
   const grid = field.length && onClock != null ? draftList(p, field, canPick) : '';
@@ -734,11 +735,11 @@ function drawDraft(pv, p, field, prev) {
 }
 function drawLobby(pv, p, admin) {
   const me = p.me, full = p.members.length >= 8;
-  if (me == null && ME.nick && p.members.some((m, i) => p.claimed[i] && m.toLowerCase() === ME.nick.toLowerCase())) { pv.innerHTML = `<div class="order">${p.members.map((m, i) => `<div class="slot"><span class="n">${i + 1}</span><span class="nm">${esc(m)}</span><span class="pp">${p.claimed[i] ? '<span style="color:var(--good)">● joined</span>' : 'not on the app yet'}</span></div>`).join('')}</div>`; return; }
+  if (me == null && ME.nick && p.members.some((m, i) => p.claimed[i] && m.toLowerCase() === ME.nick.toLowerCase())) { pv.innerHTML = `<div class="order">${p.members.map((m, i) => `<div class="slot"><span class="n">${i + 1}</span>${av(m, 26)}<span class="nm">${esc(m)}</span><span class="pp">${p.claimed[i] ? '<span style="color:var(--good)">● joined</span>' : 'not on the app yet'}</span></div>`).join('')}</div>`; return; }
   pv.innerHTML = `<div class="clock"><div class="k">${p.members.length} OF 8 IN</div><h3>${me == null ? 'You’re invited' : 'Waiting for the guys'}</h3><p>${me == null ? 'Join and your phone is linked to your spot. You’ll get pinged when it’s your pick.' : 'Share the link in the group chat. Everyone taps Join, then the commissioner draws the order.'}</p>
       <div style="display:flex;gap:8px;margin-top:12px">${me == null ? `<button class="btn" data-join style="flex:2;height:44px" ${full ? 'disabled' : ''}>${full ? 'Pool is full' : `Join as ${esc(ME.nick || '…')}`}</button>` : ''}<button class="btn ghost" data-sharepool style="flex:1;height:44px">Invite</button></div></div>
     <div class="lbl">In the pool</div>
-    <div class="order">${p.members.map((m, i) => `<div class="slot"><span class="n">${i + 1}</span><span class="nm">${esc(m)}${i === me ? ' <span class="owner">you</span>' : ''}</span><span class="pp">${p.claimed[i] ? '<span style="color:var(--good)">● joined</span>' : 'not on the app yet'}</span>${admin && i !== me ? `<button class="xbtn" data-remove="${i}" aria-label="Remove">×</button>` : ''}</div>`).join('') || '<div class="empty">Nobody yet.</div>'}</div>
+    <div class="order">${p.members.map((m, i) => `<div class="slot"><span class="n">${i + 1}</span>${av(m, 26)}<span class="nm">${esc(m)}${i === me ? ' <span class="owner">you</span>' : ''}</span><span class="pp">${p.claimed[i] ? '<span style="color:var(--good)">● joined</span>' : 'not on the app yet'}</span>${admin && i !== me ? `<button class="xbtn" data-remove="${i}" aria-label="Remove">×</button>` : ''}</div>`).join('') || '<div class="empty">Nobody yet.</div>'}</div>
     ${admin ? `<div style="display:flex;gap:8px;margin-top:12px"><button class="btn ghost" data-addname style="flex:1;height:44px">+ Add</button><button class="btn gold" data-draw style="flex:1.4;height:44px" ${p.members.length < 2 ? 'disabled' : ''}>🎲 Lock it & draw</button></div>` : `<div class="empty" style="padding:16px;font-size:13px">The commissioner draws the order when everyone’s in.</div>`}
     ${me != null && !admin ? '<button class="linkbtn" data-leave>Leave this pool</button>' : ''}`;
 }
@@ -798,7 +799,7 @@ function drawTable(pv, p, br) {
   if (!p.picks.length) { pv.innerHTML = '<div class="empty"><div class="big">📋</div>Standings show up once teams are drafted.</div>'; return; }
   const rows = poolTable(p, br);
   pv.innerHTML = (p.demo ? `<div class="empty" style="padding:0 6px 10px;text-align:left;font-size:13px">Showing: <b style="color:var(--text)">${['Draft day', 'After Round 1', 'After Round 2', 'After the Conference Finals', 'Final results'][S.reveal]}</b> — step through it on the Bracket tab.</div>` : '') +
-    `<div class="list lb">${rows.map((r, i) => `<div class="li ${r.champ ? 'champ' : ''}"><span class="pos">${r.champ ? '🏆' : i + 1}</span><div class="grow"><b>${esc(r.name)}</b><small>${r.won} series won · ${r.alive ? `<span class="alive">${r.alive} alive</span>` : 'eliminated'}</small></div><div class="tms">${r.teams.map((t) => `<img src="${nhlLogo(t.ab)}" class="${t.out ? 'dead' : ''}" alt="${t.ab}">`).join('')}</div></div>`).join('')}</div>`;
+    `<div class="list lb">${rows.map((r, i) => `<div class="li ${r.champ ? 'champ' : ''}"><span class="pos">${r.champ ? '🏆' : i + 1}</span>${av(r.name, 34)}<div class="grow"><b>${esc(r.name)}</b><small>${r.won} series won · ${r.alive ? `<span class="alive">${r.alive} alive</span>` : 'eliminated'}</small></div><div class="tms">${r.teams.map((t) => `<img src="${nhlLogo(t.ab)}" class="${t.out ? 'dead' : ''}" alt="${t.ab}">`).join('')}</div></div>`).join('')}</div>`;
 }
 async function poolAction(action, extra = {}) {
   const p = S.pool; if (!p) return;
@@ -828,6 +829,86 @@ function commishSheet() {
   });
 }
 
+
+/* ============ profile pictures ============ */
+// Displayed picture for a nickname: their own upload → else the admin's pre-loaded pick → else initials.
+const AV = { idx: store.get('avIdx', { own: {}, admin: {} }), uid: store.get('avUid', {}) };
+const avKey = (n) => String(n || '').trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 20);
+async function loadAvatars(rerender) {
+  try {
+    const sb = await sbClient();
+    const [idx, prof] = await Promise.all([api('/api/avatars'), sb.from('sports_profiles').select('id,nick')]);
+    AV.idx = idx || { own: {}, admin: {} };
+    AV.uid = Object.fromEntries(((prof && prof.data) || []).map((r) => [avKey(r.nick), r.id]));
+    store.set('avIdx', AV.idx); store.set('avUid', AV.uid);
+    if (rerender && ['pool', 'chat', 'you'].includes(S.tab) && !$('#sheet.on')) render();
+  } catch (e) {}
+}
+function avatarState(nick) {
+  const k = avKey(nick), uid = AV.uid[k] || (AUTH.session && k === avKey(ME.nick) ? AUTH.session.user.id : null), own = uid && AV.idx.own[uid], adm = AV.idx.admin[k];
+  return { k, uid, own, adm, url: own === 'none' ? null : own ? `/api/avatars/img/own/${uid}?v=${own}` : adm ? `/api/avatars/img/admin/${encodeURIComponent(k)}?v=${adm}` : null };
+}
+function av(nick, size = 28) {
+  const { url } = avatarState(nick);
+  let h = 0; for (const c of avKey(nick)) h = (h * 31 + c.charCodeAt(0)) % 360;
+  const ini = String(nick || '?').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
+  return `<span class="av" style="--s:${size}px;--h:${h}">${url ? `<img src="${url}" alt="" loading="lazy" onerror="this.remove()">` : ''}<i>${esc(ini)}</i></span>`;
+}
+function pickImage() {
+  return new Promise((resolve) => {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
+    inp.onchange = async () => {
+      const f = inp.files && inp.files[0]; if (!f) return resolve(null);
+      try {
+        const url = URL.createObjectURL(f), img = new Image();
+        await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+        const S2 = 320, c = document.createElement('canvas'); c.width = c.height = S2;
+        const m = Math.min(img.naturalWidth, img.naturalHeight), sx = (img.naturalWidth - m) / 2, sy = (img.naturalHeight - m) / 2;
+        c.getContext('2d').drawImage(img, sx, sy, m, m, 0, 0, S2, S2); URL.revokeObjectURL(url);
+        resolve(c.toDataURL('image/jpeg', 0.85));
+      } catch (e) { toast('That picture didn’t open — try another'); resolve(null); }
+    };
+    inp.click();
+  });
+}
+async function avatarAction(body, msg) {
+  try { AV.idx = await api('/api/avatars', { method: 'POST', body }); store.set('avIdx', AV.idx); if (msg) toast(msg); render(); } catch (e) { toast(e.message); }
+}
+function myPicSheet() {
+  const st = avatarState(ME.nick), adm = !!st.adm;
+  sheet(`<div style="display:flex;justify-content:center;margin:6px 0 12px">${av(ME.nick, 96)}</div><h3 style="text-align:center">Your picture</h3>
+    <p style="text-align:center">${st.own === 'none' ? 'You’ve chosen no picture.' : st.own ? 'Using your own photo.' : adm ? 'The commish picked this one for you. Keep it, or swap in your own.' : 'Add a photo so the guys see your face in the pool and chat.'}</p>
+    <div class="list">
+      <div class="li" data-pic="own" style="cursor:pointer"><span class="grow">📷 Choose a photo</span></div>
+      ${st.own && adm ? `<div class="li" data-pic="useadmin" style="cursor:pointer"><span class="grow">↩️ Use the commish’s pick</span></div>` : ''}
+      ${st.own && st.own !== 'none' && !adm ? `<div class="li" data-pic="clear" style="cursor:pointer"><span class="grow">Remove my photo</span></div>` : ''}
+      ${st.own !== 'none' && (st.url) ? `<div class="li" data-pic="hide" style="cursor:pointer"><span class="grow" style="color:#ff6961">No picture (show my initials)</span></div>` : ''}
+    </div>`, (sh) => {
+    $$('[data-pic]', sh).forEach((b) => (b.onclick = async () => {
+      const a = b.dataset.pic; closeSheet();
+      if (a === 'own') { const img = await pickImage(); if (img) avatarAction({ action: 'setown', image: img }, 'Picture updated'); }
+      else if (a === 'useadmin' || a === 'clear') avatarAction({ action: 'clearown' }, a === 'clear' ? 'Photo removed' : 'Back to the commish’s pick');
+      else if (a === 'hide') avatarAction({ action: 'hideown' }, 'Picture hidden');
+    }));
+  });
+}
+async function adminPicsSheet() {
+  await loadAvatars();
+  let pools = []; try { pools = await api('/api/pool'); } catch (e) {}
+  const names = new Map();
+  try { const sb = await sbClient(); const { data } = await sb.from('sports_profiles').select('nick'); (data || []).forEach((r) => names.set(avKey(r.nick), r.nick)); } catch (e) {}
+  await Promise.all(pools.filter((x) => !x.demo).map(async (x) => { try { const p = await api('/api/pool/' + x.id); p.members.forEach((m) => names.has(avKey(m)) || names.set(avKey(m), m)); } catch (e) {} }));
+  Object.keys(AV.idx.admin).forEach((k) => names.has(k) || names.set(k, (AV.idx.names || {})[k] || k));
+  const rows = [...names.values()].sort((a, b) => a.localeCompare(b));
+  sheet(`<h3>Player pictures</h3><p>Pre-load a picture for anyone, even before they sign up. If they upload their own it replaces yours, and they can switch back.</p>
+    <div class="list">${rows.map((n) => { const st = avatarState(n); return `<div class="li">${av(n, 36)}<span class="grow"><b>${esc(n)}</b><small>${st.own === 'none' ? 'chose no picture' : st.own ? 'using their own photo' : st.adm ? 'your pick' : 'no picture'}</small></span><button class="btn ghost" style="height:32px;padding:0 12px;font-size:13px" data-apic="${esc(n)}">${st.adm ? 'Change' : 'Set'}</button>${st.adm ? `<button class="xbtn" data-apicx="${esc(n)}" aria-label="Remove">×</button>` : ''}</div>`; }).join('') || '<div class="li"><span class="grow" style="color:var(--dim)">Nobody yet.</span></div>'}</div>
+    <div style="display:flex;gap:8px;margin-top:10px"><input class="field" id="apNew" maxlength="20" placeholder="Someone not listed (nickname)" style="flex:1"><button class="btn" id="apAdd" style="height:48px">Set</button></div>`, (sh) => {
+    const setFor = async (n) => { const img = await pickImage(); if (!img) return; await avatarAction({ action: 'setadmin', nick: n, image: img, adminKey: store.get('adminKey', null) }, `Picture set for ${n}`); adminPicsSheet(); };
+    $$('[data-apic]', sh).forEach((b) => (b.onclick = () => setFor(b.dataset.apic)));
+    $$('[data-apicx]', sh).forEach((b) => (b.onclick = async () => { await avatarAction({ action: 'clearadmin', nick: b.dataset.apicx, adminKey: store.get('adminKey', null) }, 'Removed'); adminPicsSheet(); }));
+    $('#apAdd', sh).onclick = () => { const n = $('#apNew', sh).value.trim(); if (n) setFor(n); };
+  });
+}
 
 /* ============ POOL RECORDS ============ */
 // Game W-L = every playoff game your teams play (from the series score, e.g. 4–2). Series W-L = series your teams win or lose.
@@ -914,7 +995,7 @@ async function renderRecords(el) {
   const admin = isPoolAdmin();
   const latest = [...data.pools].sort((a, b) => b.season - a.season || a.demo - b.demo)[0];
   const meK = rkey(ME.nick);
-  const nameCell = (a) => `<b>${esc(a.name)}</b>${rkey(a.name) === meK ? ' <span class="owner">you</span>' : ''}`;
+  const nameCell = (a) => `${av(a.name, 22)} <b>${esc(a.name)}</b>${rkey(a.name) === meK ? ' <span class="owner">you</span>' : ''}`;
   const yearRows = latest ? Object.values(latest.per).map((r) => ({ ...r, gp: r.gw + r.gl, pct: r.gw + r.gl ? r.gw / (r.gw + r.gl) : null })).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.gw - a.gw || b.sw - a.sw) : [];
   const games = people.filter((a) => a.gp).sort((a, b) => b.pct - a.pct || b.gw - a.gw || b.titles - a.titles);
   const series = people.filter((a) => a.sp).sort((a, b) => b.sw - a.sw || (b.spct ?? 0) - (a.spct ?? 0) || a.sl - b.sl);
@@ -923,7 +1004,7 @@ async function renderRecords(el) {
   el.innerHTML = `
     ${admin ? `<label class="rtoggle"><input type="checkbox" id="recPr" ${data.practice ? 'checked' : ''}><span>Include practice pools <small>(admin preview, only you see this)</small></span></label>` : ''}
     <div class="lbl">🏆 Champions</div>
-    ${wall.length ? `<div class="list wall">${wall.map((w) => `<div class="li"><span class="yr">${w.year}</span><div class="grow"><b>${esc(w.name)}</b><small>${w.second ? `Runner-up: ${esc(w.second)}` : w.manual ? 'Added by the commish' : ''}${w.demo ? ' · practice' : ''}${w.note ? ' · ' + esc(w.note) : ''}</small></div>${admin && w.manual ? `<button class="xbtn" data-rec-del="${w.id}" aria-label="Remove">×</button>` : '<span style="font-size:20px">🏆</span>'}</div>`).join('')}</div>` : `<div class="empty" style="padding:14px 6px;text-align:left">No champions yet. ${admin ? 'Add past winners below.' : 'The first one gets crowned in June.'}</div>`}
+    ${wall.length ? `<div class="list wall">${wall.map((w) => `<div class="li"><span class="yr">${w.year}</span>${av(w.name, 34)}<div class="grow"><b>${esc(w.name)}</b><small>${w.second ? `Runner-up: ${esc(w.second)}` : w.manual ? 'Added by the commish' : ''}${w.demo ? ' · practice' : ''}${w.note ? ' · ' + esc(w.note) : ''}</small></div>${admin && w.manual ? `<button class="xbtn" data-rec-del="${w.id}" aria-label="Remove">×</button>` : '<span style="font-size:20px">🏆</span>'}</div>`).join('')}</div>` : `<div class="empty" style="padding:14px 6px;text-align:left">No champions yet. ${admin ? 'Add past winners below.' : 'The first one gets crowned in June.'}</div>`}
     ${admin ? '<button class="btn ghost block" data-rec-add style="margin-top:10px;height:44px">+ Add past winner</button>' : ''}
 
     <div class="lbl">${latest ? `${latest.season} pool${latest.demo ? ' (practice)' : ''}` : 'This year'}</div>
@@ -937,7 +1018,7 @@ async function renderRecords(el) {
     ${games.length ? '<div class="empty" style="padding:6px 6px 0;text-align:left;font-size:12px">Tap a name for their head-to-head record.</div>' : ''}
 
     <div class="lbl">Awards</div>
-    ${awards.length ? `<div class="awards">${awards.map((w) => `<div class="aw"><div class="ai">${w.icon}</div><div class="at">${w.title}</div><div class="aw-who">${w.who.length > 3 ? `${w.who.length}-way tie<small>${w.who.map((a) => esc(a.name)).join(', ')}</small>` : w.who.map((a) => esc(a.name)).join(' & ')}</div><div class="as">${esc(w.line(w.who[0]))}</div><div class="ad">${w.desc}</div></div>`).join('')}</div>` : '<div class="empty" style="padding:14px 6px;text-align:left">Awards get handed out once there are results. Nobody’s safe.</div>'}
+    ${awards.length ? `<div class="awards">${awards.map((w) => `<div class="aw"><div class="ai">${w.icon}<span class="avs">${w.who.slice(0, 3).map((a) => av(a.name, 26)).join('')}</span></div><div class="at">${w.title}</div><div class="aw-who">${w.who.length > 3 ? `${w.who.length}-way tie<small>${w.who.map((a) => esc(a.name)).join(', ')}</small>` : w.who.map((a) => esc(a.name)).join(' & ')}</div><div class="as">${esc(w.line(w.who[0]))}</div><div class="ad">${w.desc}</div></div>`).join('')}</div>` : '<div class="empty" style="padding:14px 6px;text-align:left">Awards get handed out once there are results. Nobody’s safe.</div>'}
     <div class="empty" style="padding:18px 6px 4px;text-align:left;font-size:12px">Games: every playoff game your two teams play counts as a win or loss for you. Series: each series your teams win or lose. All-time counts from the ${Math.min(...data.pools.map((x) => x.season), new Date().getFullYear() + 1)} playoffs on.</div>`;
   const t = $('#recPr', el); if (t) t.onchange = () => { store.set('recPractice', t.checked); renderRecords(el); };
 }
@@ -945,9 +1026,9 @@ function recPersonSheet(k) {
   const { people } = aggregateRecords(S.rec || { past: [], pools: [] });
   const a = people.find((x) => rkey(x.name) === k); if (!a) return;
   const hs = Object.values(a.h2h).sort((x, y) => (y.gw - y.gl) - (x.gw - x.gl));
-  sheet(`<h3>${esc(a.name)}</h3><p>${a.titles ? `${'🏆'.repeat(Math.min(a.titles, 6))} ${a.titles} title${a.titles > 1 ? 's' : ''} · ` : ''}Games ${wl(a.gw, a.gl)} · Series ${wl(a.sw, a.sl)}</p>
+  sheet(`<div style="display:flex;align-items:center;gap:12px;margin-bottom:6px">${av(a.name, 52)}<h3 style="margin:0">${esc(a.name)}</h3></div><p>${a.titles ? `${'🏆'.repeat(Math.min(a.titles, 6))} ${a.titles} title${a.titles > 1 ? 's' : ''} · ` : ''}Games ${wl(a.gw, a.gl)} · Series ${wl(a.sw, a.sl)}</p>
     <div class="lbl">Head-to-head</div>
-    ${hs.length ? `<div class="rt"><div class="rh"><span class="g">vs</span><span>Games</span><span>Series</span></div>${hs.map((h) => `<div class="rr"><span class="g"><b>${esc(h.name)}</b></span><span class="${h.gw > h.gl ? 'up' : h.gw < h.gl ? 'dn' : ''}">${wl(h.gw, h.gl)}</span><span>${wl(h.sw, h.sl)}</span></div>`).join('')}</div>` : '<div class="empty" style="padding:10px 0;text-align:left">Their teams haven’t faced anyone else’s yet.</div>'}
+    ${hs.length ? `<div class="rt"><div class="rh"><span class="g">vs</span><span>Games</span><span>Series</span></div>${hs.map((h) => `<div class="rr"><span class="g">${av(h.name, 22)} <b>${esc(h.name)}</b></span><span class="${h.gw > h.gl ? 'up' : h.gw < h.gl ? 'dn' : ''}">${wl(h.gw, h.gl)}</span><span>${wl(h.sw, h.sl)}</span></div>`).join('')}</div>` : '<div class="empty" style="padding:10px 0;text-align:left">Their teams haven’t faced anyone else’s yet.</div>'}
     <button class="btn ghost block" style="margin-top:14px" onclick="closeSheet()">Done</button>`);
 }
 function addWinnerSheet() {
@@ -1158,8 +1239,8 @@ function drawMsgs(smooth) {
   for (const m of list) {
     const mine = m.device === myId() || m.device === ME.deviceId, gap = !prev || prev.device !== m.device || Date.parse(m.created_at) - Date.parse(prev.created_at) > 300000;
     if (!prev || dkey(new Date(prev.created_at)) !== dkey(new Date(m.created_at))) html += `<div class="dday">${new Date(m.created_at).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</div>`;
-    if (m.kind === 'react') html += `<div class="react ${mine ? 'me' : ''}"><span>${esc(m.body)}</span><small>${esc(m.nick)}</small></div>`;
-    else html += `<div class="bub ${mine ? 'me' : ''} ${gap ? 'gap' : ''}">${!mine && gap ? `<small class="who">${esc(m.nick)}</small>` : ''}<div class="b">${esc(m.body)}</div>${gap ? `<small class="at">${timeAgo(m.created_at)}</small>` : ''}</div>`;
+    if (m.kind === 'react') html += `<div class="react ${mine ? 'me' : ''}"><span>${esc(m.body)}</span><small>${av(m.nick, 16)} ${esc(m.nick)}</small></div>`;
+    else html += `<div class="bub ${mine ? 'me' : ''} ${gap ? 'gap' : ''}">${!mine && gap ? `<small class="who">${av(m.nick, 18)}${esc(m.nick)}</small>` : ''}<div class="b">${esc(m.body)}</div>${gap ? `<small class="at">${timeAgo(m.created_at)}</small>` : ''}</div>`;
     prev = m;
   }
   box.innerHTML = html;
@@ -1195,6 +1276,7 @@ function teamGrid(kind, sel) {
 }
 async function renderYou(v) {
   v.innerHTML = `<div class="wrap"><div class="head"><div><div class="sub">SETTINGS</div><h1>You</h1></div></div>
+    <div class="list" style="margin-bottom:6px"><div class="li" data-mypic style="cursor:pointer">${av(ME.nick, 52)}<span class="grow"><b>${esc(ME.nick || 'You')}</b><small>Tap to change your picture</small></span><span style="color:var(--dim)">›</span></div></div>
     <div class="lbl">Nickname</div><input class="field" id="nick" value="${esc(ME.nick)}" placeholder="What the guys call you" maxlength="20">
     <div class="lbl">Alerts</div><div id="alerts"></div>
     <div class="lbl">My NHL teams</div><div id="g-nhl"></div>
@@ -1342,6 +1424,7 @@ document.addEventListener('click', (e) => {
   if (t.closest('[data-enable-push]')) return enablePush();
   if (t.closest('[data-test-push]')) return api('/api/push', { method: 'POST', body: { action: 'test', deviceId: ME.deviceId } }).then(() => toast('Sent — check your notifications')).catch((er) => toast(er.message));
   if (t.closest('[data-chpw]')) return passwordSheet(false);
+  if (t.closest('[data-mypic]')) return myPicSheet();
   if (t.closest('[data-signout]')) { if (confirm('Sign out of Dark Matter Sports on this device?')) signOut(); return; }
   const rp = t.closest('[data-rec-person]'); if (rp) return recPersonSheet(rp.dataset.recPerson);
   if (t.closest('[data-rec-add]')) return addWinnerSheet();
@@ -1433,6 +1516,7 @@ async function afterSignIn() {
   fetchProfile().then((d) => { if (profDirty) return saveProfile(); if (d ? applyProfile(d) : (saveProfile(), false)) { queueSubSync(); if (['you', 'scores'].includes(S.tab)) render(); } }).catch(() => {});
   refreshWho().then(() => { if (S.tab === 'pool') render(); });
   setTimeout(initChat, 800);
+  setTimeout(() => loadAvatars(true), 400);
   queueSubSync();
 }
 async function boot() {

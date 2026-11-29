@@ -401,3 +401,17 @@ body.in-chat .composer{display:block}
 .aw .ad { font-size: 11.5px; color: var(--dim); margin-top: 4px; }
 .aw .aw-who small { display: block; font-size: 12px; font-weight: 500; color: var(--dim); margin: 2px 0 4px; }
 #sheet .rt .rh > span:first-child { text-align: left !important; }
+
+/* ---- avatars ---- */
+.av { --s: 28px; position: relative; flex: none; display: inline-grid; place-items: center; width: var(--s); height: var(--s); border-radius: 50%; overflow: hidden; vertical-align: middle;
+  background: hsl(var(--h) 45% 32%); color: #fff; font-weight: 700; font-size: calc(var(--s) * .4); letter-spacing: .02em; box-shadow: 0 0 0 1.5px rgba(255,255,255,.12); }
+.av img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+.av i { font-style: normal; line-height: 1; }
+.bub .who { display: flex; align-items: center; gap: 6px; }
+.slot .av { margin-right: 10px; }
+.li > .av { margin-right: 2px; }
+.clock h3 .av { margin-right: 4px; vertical-align: -6px; }
+.aw .ai { display: flex; align-items: center; justify-content: space-between; }
+.aw .avs { display: flex; }
+.aw .avs .av { margin-left: -8px; box-shadow: 0 0 0 2px var(--card); }
+.rt .g .av { margin-right: 4px; vertical-align: -6px; }
