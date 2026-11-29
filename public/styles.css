@@ -370,3 +370,7 @@ body.in-chat .composer{display:block}
 .dl .drow:disabled:not(.taken){cursor:default}
 .dl .drow.taken{opacity:.45}
 .dl .drow.taken b{text-decoration:line-through}
+/* your-team game-day dots on the date strip */
+.dates button .fd{display:flex;gap:3px;justify-content:center;height:6px;margin-bottom:1px}
+.dates button .fd i{width:6px;height:6px;border-radius:50%;box-shadow:0 0 6px currentColor;animation:reveal .4s var(--spring) both}
+.dates button.on .fd i{box-shadow:none;outline:1.5px solid rgba(0,0,0,.25)}

@@ -189,10 +189,23 @@ function renderDates() {
   const today = hockeyToday(), sel = S.date;
   for (let i = -10; i <= 14; i++) {
     const d = addDays(fromKey(today), i), k = dkey(d);
-    box.insertAdjacentHTML('beforeend', `<button data-date="${k}" class="${k === sel ? 'on' : ''} ${k === today ? 'today' : ''}"><small>${i === 0 ? 'TODAY' : DOW[d.getDay()]}</small><b>${d.getDate()}</b><em>${d.getDate() === 1 || i === -10 ? d.toLocaleDateString(undefined, { month: 'short' }).toUpperCase() : ''}</em></button>`);
+    box.insertAdjacentHTML('beforeend', `<button data-date="${k}" class="${k === sel ? 'on' : ''} ${k === today ? 'today' : ''}"><span class="fd"></span><small>${i === 0 ? 'TODAY' : DOW[d.getDay()]}</small><b>${d.getDate()}</b><em>${d.getDate() === 1 || i === -10 ? d.toLocaleDateString(undefined, { month: 'short' }).toUpperCase() : ''}</em></button>`);
   }
   const body = $('#sc-body'); body.before(box);
   requestAnimationFrame(() => { const on = $('button.on', box); if (on) box.scrollLeft = on.offsetLeft - box.clientWidth / 2 + on.offsetWidth / 2; });
+  markGameDays();
+}
+/** a coloured dot above each day one of your teams plays */
+async function markGameDays() {
+  if (!ME.nhl.length) return;
+  const days = {};
+  await Promise.all(ME.nhl.map(async (abbr) => {
+    try { for (const g of await teamSchedule(abbr)) { const k = g.gameDate || dkey(new Date(g.startTimeUTC)); (days[k] = days[k] || []).push(abbr); } } catch (e) {}
+  }));
+  $$('#dates button[data-date]').forEach((b) => {
+    const teams = days[b.dataset.date] || [];
+    $('.fd', b).innerHTML = teams.slice(0, 3).map((a) => `<i style="background:${nhlColor(a)}" title="${a}"></i>`).join('');
+  });
 }
 function setDate(k, dir) {
   if (k === S.date) return;
