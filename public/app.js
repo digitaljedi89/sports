@@ -59,11 +59,86 @@ const memo = new Map();
 async function api(path, { ttl = 0, method = 'GET', body } = {}) {
   const key = method + path;
   if (method === 'GET' && ttl) { const m = memo.get(key); if (m && Date.now() - m.t < ttl) return m.v; }
-  const r = await fetch(path, { method, headers: { 'x-group': ME.group, 'x-device': ME.deviceId, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const auth = path.startsWith('/api/nhl') ? {} : { authorization: 'Bearer ' + (await accessToken()) };
+  const r = await fetch(path, { method, headers: { 'x-device': ME.deviceId, ...auth, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
   let data = null; try { data = await r.json(); } catch (e) {}
+  if (r.status === 401 && !$('.ob') && booted) { onboarding(0); }
   if (!r.ok) { const err = new Error((data && data.error) || `Request failed (${r.status})`); err.status = r.status; throw err; }
   if (method === 'GET') memo.set(key, { t: Date.now(), v: data });
   return data;
+}
+
+/* ============ account (Supabase sign-in) ============ */
+const SB_URL = 'https://sfiebsfnhchgvheijrrn.supabase.co';
+const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNmaWVic2ZuaGNoZ3ZoZWlqcnJuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIzMzU0MzMsImV4cCI6MjEwNzkxMTQzM30.Igt9hetGj_L9f1ePXeR0rqW9mNI9k8NT44e5-3-UGM8';
+const AUTH = { sb: null, session: null, admin: store.get('isAdmin', false), recovering: false };
+let booted = false;
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+let sbLoading = null;
+function sbClient() {
+  if (AUTH.sb) return Promise.resolve(AUTH.sb);
+  return sbLoading || (sbLoading = (async () => {
+    if (!window.supabase) await loadScript('/vendor/supabase-2.119.2.js');
+    const sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, storageKey: 'dms.auth' } });
+    sb.auth.onAuthStateChange((ev, session) => { AUTH.session = session; if (ev === 'PASSWORD_RECOVERY') { AUTH.recovering = true; setTimeout(() => passwordSheet(true), 500); } });
+    const { data } = await sb.auth.getSession(); AUTH.session = data.session;
+    AUTH.sb = sb; return sb;
+  })().catch((e) => { sbLoading = null; throw e; }));
+}
+async function accessToken() { try { const sb = await sbClient(); const { data } = await sb.auth.getSession(); AUTH.session = data.session; return (data.session && data.session.access_token) || ''; } catch (e) { return ''; } }
+const myId = () => (AUTH.session && AUTH.session.user.id) || ME.deviceId;
+const myEmail = () => (AUTH.session && AUTH.session.user.email) || '';
+const isPoolAdmin = () => !!AUTH.admin || !!store.get('adminKey', null);
+async function refreshWho() { try { const d = await api('/api/me'); AUTH.admin = !!d.admin; store.set('isAdmin', AUTH.admin); } catch (e) {} }
+async function fetchProfile() {
+  const sb = await sbClient(); if (!AUTH.session) return null;
+  const { data } = await sb.from('sports_profiles').select('nick,nhl,alerts').eq('id', AUTH.session.user.id).maybeSingle();
+  return data || null;
+}
+function applyProfile(d) {
+  if (!d) return false;
+  const before = JSON.stringify([ME.nick, ME.nhl, ME.alerts]);
+  if (d.nick) ME.nick = d.nick;
+  if (Array.isArray(d.nhl)) ME.nhl = d.nhl;
+  if (d.alerts) ME.alerts = Object.assign({}, ME.alerts, d.alerts);
+  store.set('me', ME);
+  return before !== JSON.stringify([ME.nick, ME.nhl, ME.alerts]);
+}
+let profT, profDirty = false;
+function queueProfile() { profDirty = true; clearTimeout(profT); profT = setTimeout(saveProfile, 700); }
+async function saveProfile() {
+  clearTimeout(profT); profDirty = false;
+  if (!AUTH.session || !ME.nick) return true;
+  try {
+    const { error } = await AUTH.sb.from('sports_profiles').upsert({ id: AUTH.session.user.id, nick: ME.nick, nhl: ME.nhl, alerts: ME.alerts, updated_at: new Date().toISOString() });
+    if (error) { toast(/duplicate|unique/i.test(error.message) ? `Someone already goes by “${ME.nick}”` : 'Couldn’t save your settings: ' + error.message); return false; }
+  } catch (e) { return false; }
+  return true;
+}
+async function nickTaken(nick) {
+  const sb = await sbClient();
+  const { data } = await sb.from('sports_profiles').select('id').ilike('nick', nick.replace(/[%_\\]/g, '\\$&')).limit(1);
+  return !!(data && data.length && (!AUTH.session || data[0].id !== AUTH.session.user.id));
+}
+function passwordSheet(recovery) {
+  sheet(`<h3>${recovery ? 'Set a new password' : 'Change password'}</h3><p>${recovery ? 'You’re signed in from the reset link. Pick a new password.' : 'At least 6 characters.'}</p>
+    <form id="pwForm"><input type="email" autocomplete="username" value="${esc(myEmail())}" style="display:none"><input class="field" id="pwNew" type="password" autocomplete="new-password" minlength="6" placeholder="New password"><button class="btn block" style="margin-top:12px">Save password</button></form>`, (sh) => {
+    $('#pwForm', sh).onsubmit = async (e) => {
+      e.preventDefault(); const pw = $('#pwNew', sh).value;
+      if (pw.length < 6) return toast('At least 6 characters');
+      const { error } = await AUTH.sb.auth.updateUser({ password: pw });
+      if (error) return toast(error.message);
+      closeSheet(); toast('Password saved'); AUTH.recovering = false;
+      if (!ME.onboarded) onboarding(ME.nhl.length ? 2 : 1); else if ($('.ob')) $('.ob').remove();
+    };
+  });
+}
+async function signOut() {
+  try { await AUTH.sb.auth.signOut(); } catch (e) {}
+  AUTH.session = null; AUTH.admin = false; store.set('isAdmin', false); store.set('adminKey', null);
+  ME.onboarded = false; ME.nick = ''; store.set('me', ME);
+  if (CHAT.ch) { try { CHAT.sb.removeChannel(CHAT.ch); } catch (e) {} } CHAT.sb = null; CHAT.ch = null; CHAT.ready = false; CHAT.msgs = {};
+  onboarding(0);
 }
 
 async function loadNhlTeams() {
@@ -495,8 +570,7 @@ function drawNhlStandings() {
 }
 /* ============ POOL ============ */
 const poolMe = () => (S.pool && S.pool.me != null ? S.pool.me : null);
-const poolPin = (id) => store.get('pool.' + id + '.pin', null) || store.get('adminKey', null);
-const isPoolAdmin = () => !!store.get('adminKey', null);
+const poolPin = (id) => store.get('pool.' + id + '.pin', null) || store.get('adminKey', null) || (AUTH.admin ? 'admin' : null);
 const bracketCache = {};
 async function bracket(season) {
   if (bracketCache[season] && Date.now() - bracketCache[season].t < 6e4) return bracketCache[season].v;
@@ -529,8 +603,8 @@ function newPoolSheet(season, demo) {
     ${ME.nick ? '' : '<input class="field" id="pNick" placeholder="Your nickname" maxlength="20" style="margin-bottom:10px">'}
     <div class="lbl">Buy-in per person</div>
     <div style="display:flex;align-items:center;gap:8px"><span style="font-size:22px;font-weight:700;color:var(--dim)">$</span><input class="field" id="pBuy" inputmode="numeric" pattern="[0-9]*" maxlength="3" value="20" style="flex:1"></div>
-    <div class="lbl">Commissioner PIN</div>
-    <input class="field" id="pPin" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="4–8 digits (for draw, undo, reset)">
+    <div class="lbl">Backup commissioner PIN (optional)</div>
+    <input class="field" id="pPin" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="Lets someone else run the draft">
     <button class="btn block" id="pCreate" style="margin-top:16px">Create & invite</button>`, (sh) => {
     $('#pCreate', sh).onclick = async (e) => {
       const btn = e.currentTarget; btn.disabled = true;
@@ -547,17 +621,17 @@ function newPoolSheet(season, demo) {
   });
 }
 function sharePool(p) {
-  const url = location.origin + '/?g=' + encodeURIComponent(ME.group) + '#pool/' + p.id, text = `Join “${p.name}” — our ${p.season} playoff pool`;
+  const url = location.origin + '/#pool/' + p.id, text = `Join “${p.name}” — our ${p.season} playoff pool`;
   if (navigator.share) navigator.share({ title: p.name, text, url }).catch(() => {});
   else navigator.clipboard.writeText(url).then(() => toast('Invite link copied')).catch(() => prompt('Copy this invite link:', url));
 }
 function adminSheet() {
-  const has = isPoolAdmin();
-  sheet(`<h3>Admin</h3><p>${has ? 'This phone has admin access: you can create pools and run every pool as commissioner.' : 'Enter the admin key to create pools and manage them from this phone.'}</p>
-    ${has ? '<button class="btn block ghost" id="adOff">Remove admin access from this phone</button>' : '<input class="field" id="adKey" autocapitalize="off" autocomplete="off" placeholder="Admin key"><button class="btn block" id="adOk" style="margin-top:12px">Unlock</button>'}`, (sh) => {
+  const has = !!AUTH.admin;
+  sheet(`<h3>Admin</h3><p>${has ? `Your account (${esc(myEmail())}) is an admin: you can create pools, run every pool as commissioner and edit records, on any phone you sign in on.` : 'Enter the admin key once and your account becomes an admin on every device you sign in on.'}</p>
+    ${has ? '<button class="btn block ghost" id="adOff">Remove admin from my account</button>' : '<input class="field" id="adKey" autocapitalize="off" autocomplete="off" placeholder="Admin key"><button class="btn block" id="adOk" style="margin-top:12px">Unlock</button>'}`, (sh) => {
     const ok = $('#adOk', sh);
-    if (ok) ok.onclick = async () => { const k = $('#adKey', sh).value.trim(); try { await api('/api/pool', { method: 'POST', body: { action: 'checkadmin', adminKey: k } }); store.set('adminKey', k); closeSheet(); toast('Admin unlocked'); render(); } catch (e) { toast(e.message); } };
-    const off = $('#adOff', sh); if (off) off.onclick = () => { store.set('adminKey', null); closeSheet(); toast('Admin access removed'); render(); };
+    if (ok) ok.onclick = async () => { try { const d = await api('/api/me', { method: 'POST', body: { action: 'claimadmin', adminKey: $('#adKey', sh).value.trim() } }); AUTH.admin = !!d.admin; store.set('isAdmin', AUTH.admin); closeSheet(); toast('Admin unlocked'); render(); } catch (e) { toast(e.message); } };
+    const off = $('#adOff', sh); if (off) off.onclick = async () => { try { await api('/api/me', { method: 'POST', body: { action: 'dropadmin' } }); } catch (e) {} AUTH.admin = false; store.set('isAdmin', false); store.set('adminKey', null); closeSheet(); toast('Admin removed'); render(); };
   });
 }
 function claimSheet() {
@@ -1017,18 +1091,12 @@ function buyInSheet() {
 }
 
 /* ============ CHAT ============ */
-const SB_URL = 'https://sfiebsfnhchgvheijrrn.supabase.co';
-const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNmaWVic2ZuaGNoZ3ZoZWlqcnJuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIzMzU0MzMsImV4cCI6MjEwNzkxMTQzM30.Igt9hetGj_L9f1ePXeR0rqW9mNI9k8NT44e5-3-UGM8';
-const CHAT = { sb: null, ch: null, fp: '', room: 'general', msgs: {}, unread: store.get('unread', {}), labels: { general: 'Group chat' }, ready: false, err: '' };
-async function groupFp() { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('dms-chat:' + (ME.group || '').trim().toLowerCase())); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 40); }
-function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+const CHAT = { sb: null, ch: null, room: 'general', msgs: {}, unread: store.get('unread', {}), labels: { general: 'Group chat' }, ready: false, err: '' };
 async function initChat() {
-  if (CHAT.sb || !ME.group) return;
+  if (CHAT.sb || !AUTH.session) return;
   try {
-    CHAT.fp = await groupFp();
-    if (!window.supabase) await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js');
-    CHAT.sb = window.supabase.createClient(SB_URL, SB_KEY, { global: { headers: { 'x-grp': CHAT.fp } }, auth: { persistSession: false } });
-    CHAT.ch = CHAT.sb.channel('dms-' + CHAT.fp.slice(0, 24), { config: { broadcast: { self: false } } });
+    CHAT.sb = await sbClient();
+    CHAT.ch = CHAT.sb.channel('dms-chat', { config: { broadcast: { self: false } } });
     CHAT.ch.on('broadcast', { event: 'msg' }, ({ payload }) => onIncoming(payload)).subscribe();
     CHAT.ready = true; updateChatBadge();
     if (S.tab === 'chat') renderChat($('#view'));
@@ -1037,14 +1105,14 @@ async function initChat() {
 function onIncoming(m) {
   const list = CHAT.msgs[m.room]; if (list && !list.find((x) => x.id === m.id)) list.push(m);
   const viewing = S.tab === 'chat' && CHAT.room === m.room && document.visibilityState === 'visible';
-  if (!viewing && m.device !== ME.deviceId) { CHAT.unread[m.room] = (CHAT.unread[m.room] || 0) + 1; store.set('unread', CHAT.unread); updateChatBadge(); }
+  if (!viewing && m.device !== myId()) { CHAT.unread[m.room] = (CHAT.unread[m.room] || 0) + 1; store.set('unread', CHAT.unread); updateChatBadge(); }
   if (m.room.startsWith('game-') && !CHAT.labels[m.room] && m.label) CHAT.labels[m.room] = m.label;
   if (S.tab === 'chat' && CHAT.room === m.room) { drawMsgs(true); if (m.kind === 'react') burstEmoji(m.body); }
   else if (S.tab === 'chat') drawRooms();
 }
 function updateChatBadge() { const n = Object.values(CHAT.unread).reduce((a, b) => a + b, 0); const b = $('#chatBadge'); if (b) { b.textContent = n > 9 ? '9+' : n || ''; b.style.display = n ? '' : 'none'; } }
 async function loadRoom(room) {
-  const { data, error } = await CHAT.sb.from('sports_chat').select('id,room,device,nick,body,kind,created_at').eq('grp', CHAT.fp).eq('room', room).order('created_at', { ascending: false }).limit(80);
+  const { data, error } = await CHAT.sb.from('sports_chat').select('id,room,device,nick,body,kind,created_at').eq('room', room).order('created_at', { ascending: false }).limit(80);
   if (error) throw new Error(/relation|does not exist|schema cache/i.test(error.message) ? 'Chat table not set up yet — run the SQL in Supabase.' : error.message);
   CHAT.msgs[room] = (data || []).reverse();
 }
@@ -1088,7 +1156,7 @@ function drawMsgs(smooth) {
   if (!list.length) { box.innerHTML = `<div class="empty"><div class="big">💬</div>${CHAT.room === 'general' ? 'Say something to the group.' : 'Start the game thread.'}</div>`; return; }
   let html = '', prev = null;
   for (const m of list) {
-    const mine = m.device === ME.deviceId, gap = !prev || prev.device !== m.device || Date.parse(m.created_at) - Date.parse(prev.created_at) > 300000;
+    const mine = m.device === myId() || m.device === ME.deviceId, gap = !prev || prev.device !== m.device || Date.parse(m.created_at) - Date.parse(prev.created_at) > 300000;
     if (!prev || dkey(new Date(prev.created_at)) !== dkey(new Date(m.created_at))) html += `<div class="dday">${new Date(m.created_at).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</div>`;
     if (m.kind === 'react') html += `<div class="react ${mine ? 'me' : ''}"><span>${esc(m.body)}</span><small>${esc(m.nick)}</small></div>`;
     else html += `<div class="bub ${mine ? 'me' : ''} ${gap ? 'gap' : ''}">${!mine && gap ? `<small class="who">${esc(m.nick)}</small>` : ''}<div class="b">${esc(m.body)}</div>${gap ? `<small class="at">${timeAgo(m.created_at)}</small>` : ''}</div>`;
@@ -1101,7 +1169,7 @@ async function sendChat(text) {
   if (!CHAT.ready) return toast('Chat is still connecting…');
   if (!ME.nick) return toast('Set a nickname in the You tab first');
   const isReact = /^\p{Extended_Pictographic}$/u.test(text) || text.length <= 2 && /\p{Extended_Pictographic}/u.test(text);
-  const row = { grp: CHAT.fp, room: CHAT.room, device: ME.deviceId, nick: ME.nick, body: text, kind: isReact ? 'react' : 'msg' };
+  const row = { grp: 'acct', room: CHAT.room, device: myId(), nick: ME.nick, body: text, kind: isReact ? 'react' : 'msg' };
   const temp = { ...row, id: 'tmp' + Date.now(), created_at: new Date().toISOString() };
   (CHAT.msgs[CHAT.room] = CHAT.msgs[CHAT.room] || []).push(temp); drawMsgs(true); buzz(6);
   if (isReact) burstEmoji(text);
@@ -1130,7 +1198,7 @@ async function renderYou(v) {
     <div class="lbl">Nickname</div><input class="field" id="nick" value="${esc(ME.nick)}" placeholder="What the guys call you" maxlength="20">
     <div class="lbl">Alerts</div><div id="alerts"></div>
     <div class="lbl">My NHL teams</div><div id="g-nhl"></div>
-    <div class="lbl">About</div><div class="list"><div class="li"><span class="grow">Group code<small>Shared with the group so strangers can't use the app</small></span><span style="color:var(--dim)">${esc(ME.group ? '•••••' : 'not set')}</span></div><div class="li" data-replay-ob style="cursor:pointer"><span class="grow">Run setup again</span></div></div>
+    <div class="lbl">Account</div><div class="list"><div class="li"><span class="grow">Signed in<small>${esc(myEmail())}${AUTH.admin ? ' · admin' : ''}</small></span></div><div class="li" data-chpw style="cursor:pointer"><span class="grow">Change password</span><span style="color:var(--dim)">›</span></div><div class="li" data-signout style="cursor:pointer"><span class="grow" style="color:#ff6961">Sign out</span></div></div>
     <div class="empty" style="font-size:12px">Dark Matter Sports · data from the NHL's public feed</div></div>`;
   drawAlerts();
   try { await loadNhlTeams(); } catch (e) {}
@@ -1174,70 +1242,67 @@ function queueSubSync() {
   subT = setTimeout(async () => { try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) await saveSub(sub); } catch (e) {} }, 800);
 }
 
-/* ============ carry setup into the Home Screen app (iPhone keeps its storage separate) ============ */
-let profT;
-function queueProfile() { clearTimeout(profT); profT = setTimeout(saveProfile, 700); }
-async function saveProfile() {
-  if (standalone() || !ME.onboarded || !ME.group) return;
-  try {
-    const r = await api('/api/profile', { method: 'POST', body: { token: store.get('restoreToken', null), profile: { group: ME.group, nick: ME.nick, nhl: ME.nhl, alerts: ME.alerts, deviceId: ME.deviceId } } });
-    store.set('restoreToken', r.token);
-    pointManifest(r.token);
-  } catch (e) {}
-}
-function pointManifest(token) {
-  const l = $('link[rel="manifest"]'); if (l) l.href = '/api/manifest/' + token;
-  // iPhone may use the address bar instead of the manifest, so carry the code there too (only honoured inside the installed app)
-  const u = new URL(location.href); u.searchParams.set('restore', token); history.replaceState(null, '', u.pathname + u.search + u.hash);
-}
-async function restoreFromCode() {
-  const q = new URLSearchParams(location.search), t = q.get('restore');
-  if (!t) return false;
-  const clean = () => history.replaceState(null, '', location.pathname + location.hash);
-  if (!standalone() || ME.onboarded) { if (standalone()) clean(); return false; } // only a freshly installed app restores
-  try {
-    const r = await fetch('/api/profile/' + encodeURIComponent(t)); if (!r.ok) throw new Error();
-    const d = await r.json();
-    Object.assign(ME, { group: d.group, nick: d.nick, nhl: d.nhl || [], deviceId: d.deviceId || ME.deviceId, onboarded: true, subscribed: false });
-    ME.alerts = Object.assign({ goals: true, start: true, final: true, close: true, pool: true, chat: true }, d.alerts || {});
-    store.set('me', ME); clean();
-    return true;
-  } catch (e) { clean(); return false; }
-}
-function welcomeBackSheet() {
-  sheet(`<div style="display:flex;justify-content:center;margin:4px 0 10px"><img src="/icons/icon-192.png?v=2" style="width:72px;height:72px;border-radius:18px" alt=""></div><h3 style="text-align:center">You're all set${ME.nick ? ', ' + esc(ME.nick) : ''} 👊</h3><p style="text-align:center">Your teams and pools came across from Safari. One last thing: turn on alerts so you get goals and your pool picks.</p><button class="btn block" id="wbPush">🔔 Turn on alerts</button><button class="btn block ghost" style="margin-top:8px" onclick="document.getElementById('scrim').click()">Later</button>`, (sh) => {
-    $('#wbPush', sh).onclick = async () => { closeSheet(); await enablePush(); };
-  });
-}
-
 /* ============ onboarding ============ */
-function onboarding(step = 0) {
+function onboarding(step = 0, mode) {
   let ob = $('.ob'); if (!ob) { ob = document.createElement('div'); ob.className = 'ob'; document.body.appendChild(ob); }
-  const dots = `<div class="dots">${[0, 1, 2, 3].map((i) => `<i class="${i === step ? 'on' : ''}"></i>`).join('')}</div>`;
+  mode = mode || (store.get('hadAccount', false) ? 'in' : 'up');
+  const dots = `<div class="dots">${[0, 1, 2].map((i) => `<i class="${i === step ? 'on' : ''}"></i>`).join('')}</div>`;
   const icon = `<img class="logo" src="/icons/icon-512.png" alt="">`;
   const steps = [
-    () => `${icon}<h1>Hey${ME.nick ? ' ' + esc(ME.nick) : ''} 👋</h1><p>NHL scores, alerts for your teams, group chat and the playoff pool, all in one fast app. Enter the group code to get in.</p><input class="field" id="obCode" autocapitalize="off" autocomplete="off" placeholder="Group code" value="${esc(ME.group)}"><div class="foot">${dots}<button class="btn block" id="obNext">Continue</button></div>`,
-    () => `<h1>What should we call you?</h1><p>Used in the pool and so your friends know who's who.</p><input class="field" id="obNick" placeholder="Nickname" maxlength="20" value="${esc(ME.nick)}"><div class="foot">${dots}<button class="btn block" id="obNext">Continue</button></div>`,
+    () => mode === 'up'
+      ? `${icon}<h1>Dark Matter Sports</h1><p>NHL scores, alerts for your teams, group chat and the playoff pool. Make an account so it follows you to any phone.</p>
+        <form id="obForm" autocomplete="on"><input class="field" id="obNick" autocomplete="nickname" maxlength="20" placeholder="Nickname (what the guys call you)" value="${esc(ME.nick)}" style="margin-bottom:10px"><input class="field" id="obEmail" type="email" autocomplete="username" autocapitalize="off" placeholder="Email" style="margin-bottom:10px"><input class="field" id="obPw" type="password" autocomplete="new-password" minlength="6" placeholder="Password (6+ characters)"><div class="foot">${dots}<button class="btn block" id="obNext">Create account</button><button type="button" class="linkbtn" data-obmode="in">Already have an account? <b>Sign in</b></button></div></form>`
+      : `${icon}<h1>Welcome back</h1><p>Sign in and your teams, pools and chat come with you.</p>
+        <form id="obForm" autocomplete="on"><input class="field" id="obEmail" type="email" autocomplete="username" autocapitalize="off" placeholder="Email" style="margin-bottom:10px"><input class="field" id="obPw" type="password" autocomplete="current-password" placeholder="Password"><div class="foot">${dots}<button class="btn block" id="obNext">Sign in</button><button type="button" class="linkbtn" data-obmode="up">New here? <b>Create an account</b></button><button type="button" class="linkbtn" data-forgot style="margin-top:0">Forgot password?</button></div></form>`,
     () => `<h1>Your NHL teams</h1><p>Pick as many as you like. They go to the top and get alerts.</p><div id="obGrid">${teamGrid('nhl', ME.nhl)}</div><div class="foot">${dots}<button class="btn block" id="obNext">${ME.nhl.length ? 'Continue' : 'Skip'}</button></div>`,
-    () => `<h1>Never miss a goal</h1><p>${isIOS() && !standalone() ? 'To get alerts on iPhone, add this app to your Home Screen first: tap <b>Share</b> → <b>Add to Home Screen</b>, then open it from there and turn alerts on in the <b>You</b> tab.' : 'Get a buzz for goals, puck drop, close games and finals for your teams.'}</p><div class="foot">${dots}${!(isIOS() && !standalone()) && 'PushManager' in window ? '<button class="btn block" id="obPush" style="margin-bottom:10px">🔔 Turn on alerts</button>' : ''}<button class="btn block ${'PushManager' in window && !(isIOS() && !standalone()) ? 'ghost' : ''}" id="obNext">Let's go</button></div>`,
+    () => `<h1>Never miss a goal</h1><p>${isIOS() && !standalone() ? 'To get alerts on iPhone, add this app to your Home Screen first: tap <b>Share</b> → <b>Add to Home Screen</b>, then open it from there and sign in. Your password autofills from iCloud Keychain.' : 'Get a buzz for goals, puck drop, close games and finals for your teams.'}</p><div class="foot">${dots}${!(isIOS() && !standalone()) && 'PushManager' in window ? '<button class="btn block" id="obPush" style="margin-bottom:10px">🔔 Turn on alerts</button>' : ''}<button class="btn block ghost" id="obNext">Done</button></div>`,
   ];
   ob.innerHTML = `<div class="wrap step">${steps[step]()}</div>`;
   const next = $('#obNext', ob);
-  const f = $('input', ob); if (f && !isMobile()) setTimeout(() => f.focus(), 300);
-  $$('input', ob).forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') next.click(); }));
-  if (step >= 2 && !NHL.teams.length) loadNhlTeams().then(() => onboarding(step)).catch(() => {});
-  const pb = $('#obPush', ob); if (pb) pb.onclick = async () => { await enablePush(); pb.textContent = ME.subscribed ? '✓ Alerts on' : '🔔 Turn on alerts'; };
-  next.onclick = async () => {
-    if (step === 0) {
-      ME.group = $('#obCode', ob).value.trim();
-      next.disabled = true;
-      try { await api('/api/pool'); } catch (e) { next.disabled = false; if (e.status === 403) { toast("That code didn't work"); $('#obCode', ob).animate([{ transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'translateX(-4px)' }, { transform: 'none' }], { duration: 300 }); return; } }
-      store.set('me', ME);
-    }
-    if (step === 1) { const n = $('#obNick', ob).value.trim(); if (!n) { toast('Pick a nickname — it’s how the guys see you'); $('#obNick', ob).focus(); return; } ME.nick = n; store.set('me', ME); }
-    if (step === 3) { ME.onboarded = true; saveMe(); saveProfile(); ob.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(1.04)' }], { duration: 380, easing: 'ease-in' }).onfinish = () => ob.remove(); route(); return; }
-    onboarding(step + 1);
+  const f = $('input:not([style*="none"])', ob); if (f && !isMobile()) setTimeout(() => f.focus(), 300);
+  $$('[data-obmode]', ob).forEach((b) => (b.onclick = () => onboarding(0, b.dataset.obmode)));
+  const fg = $('[data-forgot]', ob);
+  if (fg) fg.onclick = async () => {
+    const email = $('#obEmail', ob).value.trim(); if (!email) { toast('Type your email first'); $('#obEmail', ob).focus(); return; }
+    try { const sb = await sbClient(); const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + '/' }); if (error) throw error; toast('Check your email for a reset link'); }
+    catch (e) { toast(e.message || 'Couldn’t send the email — ask Sam to reset it'); }
   };
+  if (step >= 1 && !NHL.teams.length) loadNhlTeams().then(() => { if ($('.ob #obGrid')) onboarding(step); }).catch(() => {});
+  const pb = $('#obPush', ob); if (pb) pb.onclick = async () => { await enablePush(); pb.textContent = ME.subscribed ? '✓ Alerts on' : '🔔 Turn on alerts'; };
+  const finish = () => { ME.onboarded = true; store.set('me', ME); saveProfile(); queueSubSync(); ob.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(1.04)' }], { duration: 380, easing: 'ease-in' }).onfinish = () => ob.remove(); afterSignIn(); route(); };
+  const shake = (el) => el && el.animate([{ transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'translateX(-4px)' }, { transform: 'none' }], { duration: 300 });
+  const form = $('#obForm', ob);
+  const go0 = async () => {
+    const email = $('#obEmail', ob).value.trim(), pw = $('#obPw', ob).value;
+    if (!/^\S+@\S+\.\S+$/.test(email)) { toast('Enter your email'); shake($('#obEmail', ob)); return; }
+    if (!pw) { toast('Enter a password'); shake($('#obPw', ob)); return; }
+    next.disabled = true; const label = next.textContent; next.textContent = mode === 'up' ? 'Creating…' : 'Signing in…';
+    const fail = (msg, el) => { next.disabled = false; next.textContent = label; toast(msg); shake(el); };
+    let sb; try { sb = await sbClient(); } catch (e) { return fail('Can’t reach the server — check your connection'); }
+    if (mode === 'up') {
+      const nick = $('#obNick', ob).value.trim().replace(/\s+/g, ' ');
+      if (!nick) return fail('Pick a nickname — it’s how the guys see you', $('#obNick', ob));
+      if (pw.length < 6) return fail('Password needs 6+ characters', $('#obPw', ob));
+      try { if (await nickTaken(nick)) return fail(`Someone already goes by “${nick}”`, $('#obNick', ob)); } catch (e) {}
+      const { data, error } = await sb.auth.signUp({ email, password: pw, options: { data: { nick } } });
+      if (error) { if (/already|registered|exists/i.test(error.message)) { toast('That email already has an account — sign in'); return onboarding(0, 'in'); } return fail(/signups? (not allowed|disabled)/i.test(error.message) ? 'Sign-ups are closed. Ask Sam to add you.' : error.message); }
+      if (!data.session) { next.disabled = false; next.textContent = label; sheet('<h3>Check your email</h3><p>Tap the confirmation link we sent, then come back and sign in.</p>'); return onboarding(0, 'in'); }
+      AUTH.session = data.session; ME.nick = nick; store.set('me', ME); store.set('hadAccount', true);
+      await saveProfile(); // carries over teams already picked on this phone
+    } else {
+      const { data, error } = await sb.auth.signInWithPassword({ email, password: pw });
+      if (error) return fail(/confirm/i.test(error.message) ? 'Confirm your email first (check your inbox)' : 'Wrong email or password', $('#obPw', ob));
+      AUTH.session = data.session; store.set('hadAccount', true);
+      const prof = await fetchProfile().catch(() => null);
+      if (prof) applyProfile(prof);
+      else { ME.nick = ME.nick || (data.user.user_metadata && data.user.user_metadata.nick) || email.split('@')[0]; store.set('me', ME); await saveProfile(); }
+    }
+    refreshWho();
+    if (ME.onboarded && ME.nhl.length) return finish();
+    onboarding(ME.nhl.length ? 2 : 1);
+  };
+  if (form) form.onsubmit = (e) => { e.preventDefault(); go0(); };
+  else next.onclick = () => { if (step === 2) return finish(); onboarding(step + 1); };
 }
 
 /* ============ events ============ */
@@ -1276,7 +1341,8 @@ document.addEventListener('click', (e) => {
   const pref = t.closest('[data-pref]'); if (pref) { const k = pref.dataset.pref; ME.alerts[k] = !ME.alerts[k]; pref.classList.toggle('on', ME.alerts[k]); buzz(5); saveMe(); return; }
   if (t.closest('[data-enable-push]')) return enablePush();
   if (t.closest('[data-test-push]')) return api('/api/push', { method: 'POST', body: { action: 'test', deviceId: ME.deviceId } }).then(() => toast('Sent — check your notifications')).catch((er) => toast(er.message));
-  if (t.closest('[data-replay-ob]')) return onboarding(0);
+  if (t.closest('[data-chpw]')) return passwordSheet(false);
+  if (t.closest('[data-signout]')) { if (confirm('Sign out of Dark Matter Sports on this device?')) signOut(); return; }
   const rp = t.closest('[data-rec-person]'); if (rp) return recPersonSheet(rp.dataset.recPerson);
   if (t.closest('[data-rec-add]')) return addWinnerSheet();
   const rd = t.closest('[data-rec-del]'); if (rd) { if (!confirm('Remove this winner?')) return; return api('/api/records', { method: 'POST', body: { action: 'removewinner', id: rd.dataset.recDel, adminKey: store.get('adminKey', null) } }).then(() => renderRecords($('#pl'))).catch((e) => toast(e.message)); }
@@ -1300,7 +1366,7 @@ document.addEventListener('click', (e) => {
   const cm = t.closest('[data-cm]'); if (cm) {
     const a = cm.dataset.cm; closeSheet();
     if (a === 'unlink') { setTimeout(() => sheet(`<h3>Unlink a phone</h3><p>If someone linked to the wrong name, unlink it and they can tap “Link my phone” again.</p><div class="list">${S.pool.members.map((m, i) => `<div class="li" ${S.pool.claimed[i] ? `data-unclaim="${i}" style="cursor:pointer"` : ''}><span class="grow"><b>${esc(m)}</b></span>${S.pool.claimed[i] ? '<span style="color:#ff9f0a">Unlink</span>' : '<span style="color:var(--dim)">not linked</span>'}</div>`).join('')}</div>`), 350); return; }
-    if (a === 'share') { const url = location.origin + '/?g=' + encodeURIComponent(ME.group) + '#pool/' + S.pool.id; if (navigator.share) navigator.share({ title: S.pool.name, url }).catch(() => {}); else navigator.clipboard.writeText(url).then(() => toast('Link copied')); }
+    if (a === 'share') { const url = location.origin + '/#pool/' + S.pool.id; if (navigator.share) navigator.share({ title: S.pool.name, url }).catch(() => {}); else navigator.clipboard.writeText(url).then(() => toast('Link copied')); }
     if (a === 'reset' && confirm('Clear all picks and the draft order?')) poolAction('reset');
     if (a === 'delete' && confirm(`Delete “${S.pool.name}” for everyone?`)) poolAction('delete');
     if (a === 'lock') { store.set('pool.' + S.pool.id + '.pin', null); renderPoolDetail($('#view'), S.pool.id, true); }
@@ -1362,19 +1428,25 @@ addEventListener('resize', () => placeSegs());
 function computeRecs() { S.recs = Object.fromEntries((S.standings || []).map((t) => [t.teamAbbrev.default, `${t.wins}-${t.losses}-${t.otLosses}`])); }
 
 /* ============ boot ============ */
+async function afterSignIn() {
+  // the account is the source of truth for nickname/teams/alerts; this phone's copy is just a cache
+  fetchProfile().then((d) => { if (profDirty) return saveProfile(); if (d ? applyProfile(d) : (saveProfile(), false)) { queueSubSync(); if (['you', 'scores'].includes(S.tab)) render(); } }).catch(() => {});
+  refreshWho().then(() => { if (S.tab === 'pool') render(); });
+  setTimeout(initChat, 800);
+  queueSubSync();
+}
 async function boot() {
   const q = new URLSearchParams(location.search);
-  if (q.get('g')) { if (!ME.group) { ME.group = q.get('g'); store.set('me', ME); } q.delete('g'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
+  if (q.has('g') || q.has('restore')) { q.delete('g'); q.delete('restore'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   loadNhlTeams().then(() => { if (S.tab === 'scores' && S.league === 'nhl' && S.scoreCache[S.date]) drawNhlDay(S.scoreCache[S.date]); }).catch(() => {});
-  const restored = await restoreFromCode();
-  if (!ME.onboarded || !ME.group) { onboarding(0); return; }
+  try { await sbClient(); } catch (e) {}
+  booted = true;
+  if (AUTH.recovering) return;
+  if (!AUTH.session) { onboarding(0); return; }
+  if (!ME.onboarded) { onboarding(ME.nhl.length ? 2 : 1); afterSignIn(); return; }
   route();
-  if (restored) setTimeout(welcomeBackSheet, 700);
-  else if (!standalone()) { const t = store.get('restoreToken', null); if (t) pointManifest(t); queueProfile(); }
-  setTimeout(initChat, 1200);
-  // keep the subscription's team list fresh
-  queueSubSync();
+  afterSignIn();
 }
 document.fonts && document.fonts.ready.then(() => placeSegs());
 boot();

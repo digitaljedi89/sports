@@ -7,7 +7,9 @@ Live at https://sports.darkmatterlabs.ca · Netlify project `darkmatter-sports`.
 - `netlify/functions/nhl.mts`: cached read-only proxy to the public NHL feed
 - `netlify/functions/push.mts`: saves each device's push subscription + teams (no accounts)
 - `netlify/functions/alerts.mts`: runs every minute; goals, puck drop, close-and-late, finals, pool series results
-- `netlify/functions/profile.mts`: carries setup from Safari into the iPhone Home Screen app (restore code + dynamic manifest)
+- `netlify/functions/me.mts`: who's signed in; entering the admin key once makes that account an admin
+- `netlify/functions/records.mts`: past pool champions (admin-entered); everything else in Records is computed from the pools
+- Accounts: Supabase email + password (`public/vendor/supabase-*.js`). Nickname, teams and alert choices live in `sports_profiles`; pool seats belong to the account. Run `supabase-accounts.sql` once.
 - `netlify/functions/pool.mts`: playoff pool (random order, pick 1 also gets the last pick, etc.)
 
-Env vars (Netlify): `GROUP_CODE`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`.
+Env vars (Netlify): `POOL_ADMIN_KEY`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`. (`GROUP_CODE` is no longer used; sign-in replaced it.)

@@ -1,12 +1,12 @@
 import type { Config, Context } from "@netlify/functions";
-import { bad, groupOk, json } from "../lib/util.mts";
+import { SIGN_IN, authUser, bad, json } from "../lib/util.mts";
 import { allDevices, push, subsStore, type Device } from "../lib/push.mts";
 
 const clean = (a: unknown) => (Array.isArray(a) ? a.filter((x) => typeof x === "string" && /^[A-Z]{2,3}$/.test(x)).slice(0, 40) : []);
 
 export default async (req: Request, context: Context) => {
   if (req.method === "GET") return json({ publicKey: Netlify.env.get("VAPID_PUBLIC_KEY") || null });
-  if (!groupOk(req)) return bad("wrong group code", 403);
+  if (!(await authUser(req))) return bad(SIGN_IN, 401);
   let body: any;
   try { body = await req.json(); } catch { return bad("bad json"); }
   const id = String(body.deviceId || "");

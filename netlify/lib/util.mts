@@ -1,4 +1,5 @@
 // Shared helpers for the sports functions.
+import { getStore } from "@netlify/blobs";
 
 export const json = (data: unknown, init: ResponseInit = {}) =>
   new Response(JSON.stringify(data), {
@@ -8,13 +9,37 @@ export const json = (data: unknown, init: ResponseInit = {}) =>
 
 export const bad = (msg: string, status = 400) => json({ error: msg }, { status });
 
-/** Friends-only gate: the app sends the group code in a header. */
-export function groupOk(req: Request): boolean {
-  const want = (Netlify.env.get("GROUP_CODE") || "").trim().toLowerCase();
-  if (!want) return true;
-  const got = (req.headers.get("x-group") || "").trim().toLowerCase();
-  return got === want;
+/** Who's calling: the app sends the Supabase sign-in token; we ask Supabase who it belongs to (cached 5 min). */
+const SB_URL = () => Netlify.env.get("SUPABASE_URL") || "https://sfiebsfnhchgvheijrrn.supabase.co";
+const SB_ANON = () => Netlify.env.get("SUPABASE_ANON_KEY") || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNmaWVic2ZuaGNoZ3ZoZWlqcnJuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIzMzU0MzMsImV4cCI6MjEwNzkxMTQzM30.Igt9hetGj_L9f1ePXeR0rqW9mNI9k8NT44e5-3-UGM8";
+export type User = { id: string; email: string };
+const seen = new Map<string, { u: User | null; t: number }>();
+export async function authUser(req: Request): Promise<User | null> {
+  const h = req.headers.get("authorization") || "";
+  const tok = h.startsWith("Bearer ") ? h.slice(7).trim() : "";
+  if (tok.length < 20) return null;
+  const c = seen.get(tok);
+  if (c && Date.now() - c.t < 3e5) return c.u;
+  let u: User | null = null;
+  try {
+    const r = await fetch(SB_URL() + "/auth/v1/user", { headers: { apikey: SB_ANON(), authorization: "Bearer " + tok } });
+    if (r.ok) { const d = await r.json(); if (d && d.id) u = { id: d.id, email: d.email || "" }; }
+    else if (r.status >= 500) return null; // don't cache Supabase hiccups
+  } catch { return null; }
+  if (seen.size > 500) seen.clear();
+  seen.set(tok, { u, t: Date.now() });
+  return u;
 }
+
+/** Admin = an account that once entered the admin key (stored in Blobs), or the key itself. */
+export const adminKeyOk = (k: unknown) => { const want = (Netlify.env.get("POOL_ADMIN_KEY") || "").trim(); return !!want && String(k || "").trim() === want; };
+export const accounts = () => getStore({ name: "accounts", consistency: "strong" });
+export async function isAdminUser(u: User | null) {
+  if (!u) return false;
+  const a = (await accounts().get("admins", { type: "json" })) as string[] | null;
+  return !!a && a.includes(u.id);
+}
+export const SIGN_IN = "Sign in to use the app.";
 
 /** CDN-cached JSON passthrough. ttl in seconds. */
 export async function cachedProxy(url: string, ttl: number, headers: Record<string, string> = {}) {

@@ -1,6 +1,6 @@
 import type { Config, Context } from "@netlify/functions";
 import { getStore } from "@netlify/blobs";
-import { bad, groupOk, json } from "../lib/util.mts";
+import { SIGN_IN, adminKeyOk, authUser, bad, isAdminUser, json } from "../lib/util.mts";
 
 // Playoff pool. Friends join from a shared link (their phone claims their seat), the commissioner
 // locks it and the server draws a random order. Pick 1 also gets the last pick, pick 2 the second-last, etc.
@@ -14,7 +14,6 @@ type Pool = {
   buyIn?: number; paid?: number[];
 };
 
-const adminKeyOk = (k: unknown) => { const want = (Netlify.env.get("POOL_ADMIN_KEY") || "").trim(); return !!want && String(k || "").trim() === want; };
 const store = () => getStore({ name: "pools", consistency: "strong" });
 const MAX = 8;
 
@@ -51,11 +50,12 @@ async function playoffTeams(season: number): Promise<string[]> {
 }
 
 export default async (req: Request, context: Context) => {
-  if (!groupOk(req)) return bad("wrong group code", 403);
+  const user = await authUser(req);
+  if (!user) return bad(SIGN_IN, 401);
   const id = context.params?.id;
   const s = store();
-  const devId = (req.headers.get("x-device") || "").trim();
-  const dev = /^[a-z0-9-]{8,64}$/i.test(devId) ? await devHash(devId) : null;
+  const dev = await devHash("u:" + user.id); // seats belong to the account, so every phone you sign in on is you
+  const admin = async (body: any) => adminKeyOk(body.adminKey) || (await isAdminUser(user));
 
   if (req.method === "GET") {
     if (!id) {
@@ -73,9 +73,9 @@ export default async (req: Request, context: Context) => {
   if (!id) {
     if (body.action === "checkadmin") return adminKeyOk(body.adminKey) ? json({ ok: true }) : bad("That admin key isn't right.", 403);
     if (body.action !== "create") return bad("unknown action");
-    if (!adminKeyOk(body.adminKey)) return bad("Only the admin can create pools.", 403);
+    if (!(await admin(body))) return bad("Only the admin can create pools.", 403);
     const pin = String(body.pin || "");
-    if (!/^\d{4,8}$/.test(pin)) return bad("Commissioner PIN must be 4–8 digits.");
+    if (pin && !/^\d{4,8}$/.test(pin)) return bad("Commissioner PIN must be 4–8 digits.");
     const season = Number(body.season);
     if (!(season >= 2020 && season <= 2040)) return bad("bad season");
     const nick = cleanName(body.nick);
@@ -83,7 +83,7 @@ export default async (req: Request, context: Context) => {
     const p: Pool = {
       id: pid, name: String(body.name || "Playoff Pool").slice(0, 40), season, demo: !!body.demo,
       members: nick ? [nick] : [], seats: nick && dev ? [dev] : [],
-      adminHash: await sha(pin + pid), order: null, drawnAt: null, picks: [], created: Date.now(), updated: Date.now(),
+      adminHash: pin ? await sha(pin + pid) : "", order: null, drawnAt: null, picks: [], created: Date.now(), updated: Date.now(),
       buyIn: Math.max(0, Math.min(500, Math.round(Number(body.buyIn) || 0))), paid: [],
     };
     await s.setJSON(pid, p, { onlyIfNew: true });
@@ -96,7 +96,7 @@ export default async (req: Request, context: Context) => {
     if (got === null) return bad("pool not found", 404);
     const p = got.data as Pool;
     p.seats = seatsOf(p);
-    const isAdmin = adminKeyOk(body.adminKey) || (body.pin != null && (await sha(String(body.pin) + p.id)) === p.adminHash);
+    const isAdmin = (await admin(body)) || (!!p.adminHash && body.pin != null && (await sha(String(body.pin) + p.id)) === p.adminHash);
     const needAdmin = ["draw", "undo", "reset", "delete", "rename", "buyin", "paid", "add", "remove", "unclaim"].includes(body.action);
     if (needAdmin && !isAdmin) return bad("Commissioner PIN is wrong.", 403);
     const mySeat = dev ? p.seats.indexOf(dev) : -1;
