@@ -1,0 +1,12 @@
+{
+  "name": "darkmatter-sports",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.12",
+    "web-push": "^4.0.0"
+  },
+  "devDependencies": {
+    "@netlify/functions": "^6.1.2"
+  }
+}
