@@ -544,7 +544,7 @@ function newPoolSheet(season, demo) {
   });
 }
 function sharePool(p) {
-  const url = location.origin + '/#pool/' + p.id, text = `Join “${p.name}” — our ${p.season} playoff pool`;
+  const url = location.origin + '/?g=' + encodeURIComponent(ME.group) + '#pool/' + p.id, text = `Join “${p.name}” — our ${p.season} playoff pool`;
   if (navigator.share) navigator.share({ title: p.name, text, url }).catch(() => {});
   else navigator.clipboard.writeText(url).then(() => toast('Invite link copied')).catch(() => prompt('Copy this invite link:', url));
 }
@@ -578,9 +578,11 @@ async function renderPoolDetail(v, id, quiet) {
   const me = p.me;
   // phone not linked yet but the nickname matches a name the commish typed in → link it silently
   if (me == null && ME.nick && !S.autoJoined) { const k = p.members.findIndex((m, i) => !p.claimed[i] && m.toLowerCase() === ME.nick.toLowerCase()); if (k >= 0) { S.autoJoined = true; api('/api/pool/' + id, { method: 'POST', body: { action: 'join', nick: ME.nick } }).then(() => renderPoolDetail(v, id, true)).catch(() => {}); } }
-  const meLine = me != null ? `<span class="owner">You: ${esc(p.members[me])}</span>` : p.order && p.claimed.includes(false) ? `<button class="owner" data-claimme style="background:rgba(10,132,255,.2);color:#8cc4ff">Link my phone</button>` : '';
+  const nickSeat = me == null && ME.nick ? p.members.findIndex((m) => m.toLowerCase() === ME.nick.toLowerCase()) : -1;
+  const meLine = me != null ? `<span class="owner">You: ${esc(p.members[me])}</span>` : nickSeat >= 0 ? '' : p.order && p.claimed.includes(false) ? `<button class="owner" data-claimme style="background:rgba(10,132,255,.2);color:#8cc4ff">Link my phone</button>` : '';
+  const relink = nickSeat >= 0 && p.claimed[nickSeat] ? `<div class="clock" style="margin-bottom:12px"><div class="k">ALREADY IN THIS POOL</div><h3>You're ${esc(p.members[nickSeat])} on another phone or browser</h3><p>Use this one from now on? Your teams and picks stay the same.</p><button class="btn" data-join style="margin-top:10px;height:42px">Use this phone</button></div>` : '';
   const html = `<div class="head" style="padding-top:2px"><div><div class="sub">${p.season} PLAYOFFS${p.demo ? ' · PRACTICE' : ''}</div><h1 style="font-size:28px">${esc(p.name)}</h1></div>${meLine}</div>
-    <div style="margin-bottom:14px">${segHTML('poolv', [['draft', 'Draft'], ['bracket', 'Bracket'], ['table', 'Standings'], ['pot', 'Pot']], S.poolView, true)}</div>
+    ${relink}<div style="margin-bottom:14px">${segHTML('poolv', [['draft', 'Draft'], ['bracket', 'Bracket'], ['table', 'Standings'], ['pot', 'Pot']], S.poolView, true)}</div>
     <div id="pv"></div>`;
   $('#pd').innerHTML = html; placeSegs($('#pd'));
   const pv = $('#pv');
@@ -655,6 +657,7 @@ function drawDraft(pv, p, field, prev) {
 }
 function drawLobby(pv, p, admin) {
   const me = p.me, full = p.members.length >= 8;
+  if (me == null && ME.nick && p.members.some((m, i) => p.claimed[i] && m.toLowerCase() === ME.nick.toLowerCase())) { pv.innerHTML = `<div class="order">${p.members.map((m, i) => `<div class="slot"><span class="n">${i + 1}</span><span class="nm">${esc(m)}</span><span class="pp">${p.claimed[i] ? '<span style="color:var(--good)">● joined</span>' : 'not on the app yet'}</span></div>`).join('')}</div>`; return; }
   pv.innerHTML = `<div class="clock"><div class="k">${p.members.length} OF 8 IN</div><h3>${me == null ? 'You’re invited' : 'Waiting for the guys'}</h3><p>${me == null ? 'Join and your phone is linked to your spot. You’ll get pinged when it’s your pick.' : 'Share the link in the group chat. Everyone taps Join, then the commissioner draws the order.'}</p>
       <div style="display:flex;gap:8px;margin-top:12px">${me == null ? `<button class="btn" data-join style="flex:2;height:44px" ${full ? 'disabled' : ''}>${full ? 'Pool is full' : `Join as ${esc(ME.nick || '…')}`}</button>` : ''}<button class="btn ghost" data-sharepool style="flex:1;height:44px">Invite</button></div></div>
     <div class="lbl">In the pool</div>
@@ -1056,7 +1059,7 @@ function onboarding(step = 0) {
       try { await api('/api/pool'); } catch (e) { next.disabled = false; if (e.status === 403) { toast("That code didn't work"); $('#obCode', ob).animate([{ transform: 'translateX(-8px)' }, { transform: 'translateX(8px)' }, { transform: 'translateX(-4px)' }, { transform: 'none' }], { duration: 300 }); return; } }
       store.set('me', ME);
     }
-    if (step === 1) { ME.nick = $('#obNick', ob).value.trim(); store.set('me', ME); }
+    if (step === 1) { const n = $('#obNick', ob).value.trim(); if (!n) { toast('Pick a nickname — it’s how the guys see you'); $('#obNick', ob).focus(); return; } ME.nick = n; store.set('me', ME); }
     if (step === 3) { ME.onboarded = true; saveMe(); ob.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(1.04)' }], { duration: 380, easing: 'ease-in' }).onfinish = () => ob.remove(); route(); return; }
     onboarding(step + 1);
   };
@@ -1105,7 +1108,7 @@ document.addEventListener('click', (e) => {
   const ucl = t.closest('[data-unclaim]'); if (ucl) { closeSheet(); return poolAction('unclaim', { member: +ucl.dataset.unclaim }); }
   if (t.closest('[data-claimme]')) return claimSheet();
   const cl = t.closest('[data-claim]'); if (cl) { closeSheet(); return api('/api/pool/' + S.pool.id, { method: 'POST', body: { action: 'claim', member: +cl.dataset.claim } }).then(() => { toast('Linked ✓'); renderPoolDetail($('#view'), S.pool.id, true); }).catch((e) => toast(e.message)); }
-  if (t.closest('[data-join]')) { if (!ME.nick) { toast('Set a nickname in the You tab first'); return go('you'); } t.closest('[data-join]').disabled = true; return api('/api/pool/' + S.pool.id, { method: 'POST', body: { action: 'join', nick: ME.nick } }).then(() => { buzz([20, 40, 20]); toast('You’re in 🏒'); renderPoolDetail($('#view'), S.pool.id, true); }).catch((e) => { toast(e.message); renderPoolDetail($('#view'), S.pool.id, true); }); }
+  if (t.closest('[data-join]')) { if (!ME.nick) { toast('Set a nickname in the You tab first'); return go('you'); } t.closest('[data-join]').disabled = true; return api('/api/pool/' + S.pool.id, { method: 'POST', body: { action: 'join', nick: ME.nick } }).then(() => { buzz([20, 40, 20]); toast(S.pool && S.pool.me == null && S.pool.members.some((m) => m.toLowerCase() === (ME.nick || '').toLowerCase()) ? 'This phone is now linked ✓' : 'You’re in 🏒'); renderPoolDetail($('#view'), S.pool.id, true); }).catch((e) => { toast(e.message); renderPoolDetail($('#view'), S.pool.id, true); }); }
   if (t.closest('[data-sharepool]')) return sharePool(S.pool);
   if (t.closest('[data-leave]')) { if (confirm('Leave this pool?')) api('/api/pool/' + S.pool.id, { method: 'POST', body: { action: 'leave' } }).then(() => renderPoolDetail($('#view'), S.pool.id, true)).catch((e) => toast(e.message)); return; }
   const rmv = t.closest('[data-remove]'); if (rmv) { if (confirm(`Remove ${S.pool.members[+rmv.dataset.remove]}?`)) poolAction('remove', { member: +rmv.dataset.remove }); return; }
@@ -1118,7 +1121,7 @@ document.addEventListener('click', (e) => {
   const cm = t.closest('[data-cm]'); if (cm) {
     const a = cm.dataset.cm; closeSheet();
     if (a === 'unlink') { setTimeout(() => sheet(`<h3>Unlink a phone</h3><p>If someone linked to the wrong name, unlink it and they can tap “Link my phone” again.</p><div class="list">${S.pool.members.map((m, i) => `<div class="li" ${S.pool.claimed[i] ? `data-unclaim="${i}" style="cursor:pointer"` : ''}><span class="grow"><b>${esc(m)}</b></span>${S.pool.claimed[i] ? '<span style="color:#ff9f0a">Unlink</span>' : '<span style="color:var(--dim)">not linked</span>'}</div>`).join('')}</div>`), 350); return; }
-    if (a === 'share') { const url = location.origin + '/#pool/' + S.pool.id; if (navigator.share) navigator.share({ title: S.pool.name, url }).catch(() => {}); else navigator.clipboard.writeText(url).then(() => toast('Link copied')); }
+    if (a === 'share') { const url = location.origin + '/?g=' + encodeURIComponent(ME.group) + '#pool/' + S.pool.id; if (navigator.share) navigator.share({ title: S.pool.name, url }).catch(() => {}); else navigator.clipboard.writeText(url).then(() => toast('Link copied')); }
     if (a === 'reset' && confirm('Clear all picks and the draft order?')) poolAction('reset');
     if (a === 'delete' && confirm(`Delete “${S.pool.name}” for everyone?`)) poolAction('delete');
     if (a === 'lock') { store.set('pool.' + S.pool.id + '.pin', null); renderPoolDetail($('#view'), S.pool.id, true); }
@@ -1181,6 +1184,8 @@ function computeRecs() { S.recs = Object.fromEntries((S.standings || []).map((t)
 
 /* ============ boot ============ */
 async function boot() {
+  const q = new URLSearchParams(location.search);
+  if (q.get('g')) { if (!ME.group) { ME.group = q.get('g'); store.set('me', ME); } history.replaceState(null, '', location.pathname + location.hash); }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   loadNhlTeams().then(() => { if (S.tab === 'scores' && S.league === 'nhl' && S.scoreCache[S.date]) drawNhlDay(S.scoreCache[S.date]); }).catch(() => {});
   if (!ME.onboarded || !ME.group) { onboarding(0); return; }

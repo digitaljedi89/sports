@@ -111,8 +111,9 @@ export default async (req: Request, context: Context) => {
       if (!nick) return bad("Set a nickname first.");
       const match = p.members.findIndex((m) => same(m, nick));
       if (match >= 0) {
-        if (p.seats[match]) return bad(`Someone already joined as “${p.members[match]}”. Change your nickname in the You tab.`);
-        p.seats[match] = dev; // the commissioner typed your name in already
+        // Same nickname → it's the same person on a new phone, or in the Home Screen app after joining in Safari
+        // (iPhone keeps their storage separate). Move the spot to this device.
+        p.seats[match] = dev;
       } else {
         if (!preDraw) return bad("The draft order is already drawn. Ask the commissioner to add you.");
         if (p.members.length >= MAX) return bad("The pool is full (8 people max).");
