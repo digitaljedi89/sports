@@ -278,7 +278,7 @@ table.t tr.cut td{border-top:1.5px dashed rgba(255,255,255,.28)}
 .ob .wrap{max-width:520px}
 .ob h1{font-size:34px;letter-spacing:-.02em;margin:16px 0 8px;line-height:1.1}
 .ob p{color:var(--dim);font-size:16px;line-height:1.45;margin:0 0 22px}
-.ob .logo{width:84px;height:84px;border-radius:22px;background:linear-gradient(140deg,#0a84ff,#5e5ce6 60%,#bf5af2);display:grid;place-items:center;box-shadow:0 20px 50px -10px rgba(94,92,230,.7);animation:float 4s ease-in-out infinite}
+.ob .logo{width:96px;height:96px;border-radius:22px;box-shadow:0 20px 50px -10px rgba(94,92,230,.7);animation:float 4s ease-in-out infinite}
 .ob .logo svg{width:46px;height:46px}
 @keyframes float{50%{transform:translateY(-6px)}}
 .ob .step{animation:viewIn .5s var(--ease) both}
@@ -357,3 +357,16 @@ body.in-chat .composer{display:block}
 @media (min-width:900px){.composer{bottom:96px}}
 .xbtn{width:28px;height:28px;border-radius:50%;background:rgba(255,69,58,.18);color:#ff6961;font-size:18px;line-height:1;margin-left:8px;flex:none}
 .linkbtn{display:block;margin:18px auto 0;color:var(--dim);font-size:14px;text-decoration:underline}
+/* draft list (ranked by regular-season points) */
+.dl .drow{width:100%;text-align:left;font:inherit;color:inherit;background:none;position:relative;transition:background .2s}
+.dl .drow::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:3px;border-radius:2px;background:var(--c);opacity:.8}
+.dl .drow img{width:34px;height:34px;flex:none}
+.dl .drow .rk{width:18px;text-align:right;color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums;margin-left:2px}
+.dl .drow b{font-size:15.5px}
+.dl .drow .pts{text-align:right;line-height:1.1}
+.dl .drow .pts b{display:block;font-family:var(--round);font-size:18px;font-variant-numeric:tabular-nums}
+.dl .drow .pts small{font-size:9.5px;letter-spacing:.08em;color:var(--dim);margin:0}
+.dl .drow:not(:disabled):active{background:rgba(255,255,255,.06)}
+.dl .drow:disabled:not(.taken){cursor:default}
+.dl .drow.taken{opacity:.45}
+.dl .drow.taken b{text-decoration:line-through}

@@ -7,6 +7,7 @@ const ALLOW: [RegExp, number][] = [
   [/^v1\/schedule\/(now|\d{4}-\d{2}-\d{2})$/, 60],
   [/^v1\/gamecenter\/\d+\/(landing|boxscore|play-by-play|right-rail)$/, 8],
   [/^v1\/standings\/(now|\d{4}-\d{2}-\d{2})$/, 300],
+  [/^v1\/standings-season$/, 86400],
   [/^v1\/club-schedule-season\/[A-Z]{3}\/(now|\d{8})$/, 600],
   [/^v1\/club-stats\/[A-Z]{3}\/now$/, 600],
   [/^v1\/playoff-bracket\/\d{4}$/, 120],

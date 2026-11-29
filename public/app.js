@@ -703,7 +703,7 @@ async function renderPoolDetail(v, id, quiet) {
     <div id="pv"></div>`;
   $('#pd').innerHTML = html; placeSegs($('#pd'));
   const pv = $('#pv');
-  if (S.poolView === 'draft') drawDraft(pv, p, field, prev);
+  if (S.poolView === 'draft') { if (p.order && field.length && !S.poolStand?.[p.season]) await poolStandings(p.season); if (S.tab !== 'pool' || S.poolId !== id) return; drawDraft(pv, p, field, prev); }
   else if (S.poolView === 'bracket') drawBracket(pv, p, br);
   else if (S.poolView === 'pot') drawPot(pv, p, br);
   else drawTable(pv, p, br);
@@ -714,6 +714,45 @@ function teamsInField(br) {
   const out = [];
   for (const s of (br && br.series) || []) if (s.playoffRound === 1) { if (s.topSeedTeam) out.push({ ...s.topSeedTeam, seed: s.topSeedRankAbbrev }); if (s.bottomSeedTeam) out.push({ ...s.bottomSeedTeam, seed: s.bottomSeedRankAbbrev }); }
   return out;
+}
+/** regular-season final standings for a playoff year, so the draft list can be ranked */
+async function poolStandings(season) {
+  S.poolStand = S.poolStand || {};
+  if (S.poolStand[season]) return S.poolStand[season];
+  try {
+    const ss = await api('/api/nhl/v1/standings-season', { ttl: 864e5 });
+    const sid = Number(`${season - 1}${season}`);
+    const row = (ss.seasons || []).find((x) => x.id === sid);
+    const date = row && row.standingsEnd ? row.standingsEnd : 'now';
+    const d = await api(`/api/nhl/v1/standings/${date}`, { ttl: 36e5 });
+    S.poolStand[season] = Object.fromEntries((d.standings || []).map((t) => [t.teamAbbrev.default, t]));
+  } catch (e) { S.poolStand[season] = {}; }
+  return S.poolStand[season];
+}
+const ORD = (n) => n + (n % 10 === 1 && n % 100 !== 11 ? 'st' : n % 10 === 2 && n % 100 !== 12 ? 'nd' : n % 10 === 3 && n % 100 !== 13 ? 'rd' : 'th');
+function seedLabel(seed, st) {
+  if (!seed) return '';
+  const m = /^WC(\d)$/.exec(seed); if (m) return `Wild card ${m[1]}`;
+  const d = /^D(\d)$/.exec(seed); if (d) return `${st ? st.divisionName : 'Division'} ${ORD(+d[1])}`;
+  return seed;
+}
+function draftList(p, field, canPick) {
+  const stand = (S.poolStand && S.poolStand[p.season]) || {};
+  const own = ownerMap(p);
+  const rows = field.map((t) => ({ t, st: stand[t.abbrev] }));
+  const confs = {};
+  for (const r of rows) { const c = (r.st && r.st.conferenceName) || 'Playoff'; (confs[c] = confs[c] || []).push(r); }
+  const order = ['Eastern', 'Western', 'Playoff'];
+  return Object.keys(confs).sort((a, b) => order.indexOf(a) - order.indexOf(b)).map((c) => {
+    const list = confs[c].sort((a, b) => (b.st ? b.st.points : 0) - (a.st ? a.st.points : 0) || (a.st ? a.st.leagueSequence : 99) - (b.st ? b.st.leagueSequence : 99));
+    return `<div class="lbl">${c === 'Playoff' ? 'Playoff teams' : c + ' Conference'}</div><div class="list dl">${list.map(({ t, st }, i) => {
+      const taken = own[t.abbrev];
+      return `<button class="li drow ${taken ? 'taken' : ''}" style="--c:${nhlColor(t.abbrev)}" data-draft="${t.abbrev}" ${canPick && !taken ? '' : 'disabled'}>
+        <span class="rk">${i + 1}</span><img src="${nhlLogo(t.abbrev)}" alt="">
+        <span class="grow"><b>${esc((t.commonName && t.commonName.default) || t.abbrev)}</b><small>${esc(seedLabel(t.seed, st))}${st ? ` · ${st.wins}-${st.losses}-${st.otLosses}` : ''}</small></span>
+        ${taken ? `<span class="owner">${esc(taken)}</span>` : `<span class="pts">${st ? `<b>${st.points}</b><small>PTS</small>` : ''}</span>`}
+      </button>`; }).join('')}</div>`;
+  }).join('');
 }
 function drawDraft(pv, p, field, prev) {
   const N = p.members.length, total = 2 * N, me = p.me, admin = !!poolPin(p.id);
@@ -729,7 +768,7 @@ function drawDraft(pv, p, field, prev) {
     ? `<div class="clock"><div class="k">ON THE CLOCK · PICK ${n} OF ${total}</div><h3>${esc(p.members[onClock])}${me === onClock ? ' — that’s you!' : ''}</h3><p>${field.length ? (canPick ? 'Tap a team below to draft it.' : `Waiting for ${esc(p.members[onClock])}…`) : 'The draft opens once the playoff bracket is set (mid-April).'}</p></div>`
     : `<div class="clock" style="background:linear-gradient(135deg,rgba(48,209,88,.3),rgba(48,209,88,.05));box-shadow:inset 0 0 0 1px rgba(48,209,88,.45)"><div class="k" style="color:#8ef0a7">DRAFT COMPLETE</div><h3>All ${total} teams are spoken for</h3><p>Head to the Bracket tab to follow every series.</p></div>`;
   const boardHTML = `<div class="lbl">Board</div><div class="board16">${Array.from({ length: total }, (_, i) => { const k = i + 1, pk = byPick[k], who = p.members[ownerOfPick(p, k)]; return `<div class="pk ${k === n ? 'now' : ''} ${pk && prev && !prev.picks.find((x) => x.n === k) ? 'new' : ''}"><span class="n">${k}</span>${pk ? `<img src="${nhlLogo(pk.team)}" alt="">` : ''}<span class="who">${pk ? esc(pk.team) + ' · ' : ''}<span style="color:var(--dim)">${esc(who)}</span></span></div>`; }).join('')}</div>`;
-  const grid = field.length && onClock != null ? `<div class="lbl">Playoff teams</div><div class="tgrid">${field.map((t) => { const pk = p.picks.find((x) => x.team === t.abbrev); return `<button class="tpick ${pk ? 'taken' : ''}" style="--c:${nhlColor(t.abbrev)}" data-draft="${t.abbrev}" ${canPick ? '' : 'disabled'}><img src="${nhlLogo(t.abbrev)}" alt="">${t.abbrev}<span class="own">${esc(t.seed || '')}</span></button>`; }).join('')}</div>` : '';
+  const grid = field.length && onClock != null ? draftList(p, field, canPick) : '';
   pv.innerHTML = clock + (onClock != null ? grid + boardHTML + orderHTML : boardHTML + orderHTML) + (admin && p.picks.length ? `<button class="btn block ghost" data-undo style="margin-top:14px">↶ Undo last pick</button>` : '');
   if (fresh) { buzz([30, 60, 30]); toast('The order is in 🎲'); }
 }
@@ -1117,7 +1156,7 @@ function queueSubSync() {
 function onboarding(step = 0) {
   let ob = $('.ob'); if (!ob) { ob = document.createElement('div'); ob.className = 'ob'; document.body.appendChild(ob); }
   const dots = `<div class="dots">${[0, 1, 2, 3, 4].map((i) => `<i class="${i === step ? 'on' : ''}"></i>`).join('')}</div>`;
-  const icon = `<div class="logo"><svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"><ellipse cx="24" cy="30" rx="15" ry="6" fill="#fff" fill-opacity=".2"/><path d="M9 24v6c0 3.3 6.7 6 15 6s15-2.7 15-6v-6"/><ellipse cx="24" cy="24" rx="15" ry="6"/><path d="M30 12l10-6M24 11l4-7M36 17l8-2"/></svg></div>`;
+  const icon = `<img class="logo" src="/icons/icon-512.png" alt="">`;
   const steps = [
     () => `${icon}<h1>Hey${ME.nick ? ' ' + esc(ME.nick) : ''} 👋</h1><p>NHL and CFL scores, alerts for your teams, and the playoff pool, all in one fast app. Enter the group code to get in.</p><input class="field" id="obCode" autocapitalize="off" autocomplete="off" placeholder="Group code" value="${esc(ME.group)}"><div class="foot">${dots}<button class="btn block" id="obNext">Continue</button></div>`,
     () => `<h1>What should we call you?</h1><p>Used in the pool and so your friends know who's who.</p><input class="field" id="obNick" placeholder="Nickname" maxlength="20" value="${esc(ME.nick)}"><div class="foot">${dots}<button class="btn block" id="obNext">Continue</button></div>`,
