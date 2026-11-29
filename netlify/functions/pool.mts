@@ -9,6 +9,7 @@ type Pool = {
   members: string[]; adminHash: string;
   order: number[] | null; drawnAt: number | null;
   picks: Pick[]; created: number; updated: number;
+  buyIn?: number; paid?: number[];
 };
 
 const store = () => getStore({ name: "pools", consistency: "strong" });
@@ -68,6 +69,7 @@ export default async (req: Request, context: Context) => {
     const p: Pool = {
       id: pid, name: String(body.name || "Playoff Pool").slice(0, 40), season, demo: !!body.demo,
       members, adminHash: await sha(pin + pid), order: null, drawnAt: null, picks: [], created: Date.now(), updated: Date.now(),
+      buyIn: Math.max(0, Math.min(500, Math.round(Number(body.buyIn) || 0))), paid: [],
     };
     await s.setJSON(pid, p, { onlyIfNew: true });
     return json(pub(p));
@@ -79,7 +81,7 @@ export default async (req: Request, context: Context) => {
     if (got === null) return bad("pool not found", 404);
     const p = got.data as Pool;
     const isAdmin = body.pin != null && (await sha(String(body.pin) + p.id)) === p.adminHash;
-    const needAdmin = ["draw", "undo", "reset", "delete", "rename"].includes(body.action);
+    const needAdmin = ["draw", "undo", "reset", "delete", "rename", "buyin", "paid"].includes(body.action);
     if (needAdmin && !isAdmin) return bad("Commissioner PIN is wrong.", 403);
 
     if (body.action === "delete") { await s.delete(id); return json({ ok: true, deleted: true }); }
@@ -104,6 +106,12 @@ export default async (req: Request, context: Context) => {
       p.picks.pop();
     } else if (body.action === "reset") {
       p.picks = []; p.order = null; p.drawnAt = null;
+    } else if (body.action === "buyin") {
+      p.buyIn = Math.max(0, Math.min(500, Math.round(Number(body.buyIn) || 0)));
+    } else if (body.action === "paid") {
+      const m = Number(body.member);
+      if (!(m >= 0 && m < p.members.length)) return bad("bad member");
+      const set = new Set(p.paid || []); set.has(m) ? set.delete(m) : set.add(m); p.paid = [...set].sort();
     } else if (body.action === "rename") {
       p.name = String(body.name || p.name).slice(0, 40);
     } else return bad("unknown action");

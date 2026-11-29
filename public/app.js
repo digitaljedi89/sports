@@ -36,6 +36,7 @@ const NHL = { teams: [], byAbbr: {} }; // filled from standings
 
 /* ============ state ============ */
 const ME = Object.assign({ group: '', nick: '', nhl: [], cfl: [], alerts: { goals: true, start: true, final: true, close: true, pool: true }, deviceId: '', subscribed: false, onboarded: false }, store.get('me', {}));
+ME.alerts = Object.assign({ goals: true, start: true, final: true, close: true, pool: true, chat: true }, ME.alerts || {});
 if (!ME.deviceId) ME.deviceId = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const saveMe = () => { store.set('me', ME); queueSubSync(); };
 const S = {
@@ -146,8 +147,9 @@ function route() {
   const [a, b, c] = h.split('/');
   if (a === 'game' && b && c) return openGame(b, c);
   closePage();
-  const tab = ['scores', 'standings', 'pool', 'you'].includes(a) ? a : 'scores';
+  const tab = ['scores', 'standings', 'pool', 'chat', 'you'].includes(a) ? a : 'scores';
   S.poolId = a === 'pool' ? b || null : null;
+  if (a === 'chat') CHAT.room = b || CHAT.room || 'general';
   showTab(tab);
 }
 function go(h) { if (location.hash !== '#' + h) location.hash = h; else route(); }
@@ -156,6 +158,7 @@ function showTab(tab) {
   const changed = tab !== S.tab || !$('.view');
   S.tab = tab;
   $$('.tabs button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
+  document.body.classList.toggle('in-chat', tab === 'chat');
   const v = $('#view');
   if (changed) { v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); v.scrollTop = 0; }
   render();
@@ -165,6 +168,7 @@ function render() {
   if (S.tab === 'scores') renderScores(v);
   else if (S.tab === 'standings') renderStandings(v);
   else if (S.tab === 'pool') renderPool(v);
+  else if (S.tab === 'chat') renderChat(v);
   else renderYou(v);
 }
 
@@ -403,7 +407,7 @@ function bindEdgeSwipe(p) {
 async function openGame(league, id) {
   S.page = { league, id, tab: (S.page && S.page.id === id && S.page.tab) || 'summary' };
   if (league === 'cfl') return openCflGame(id);
-  const p = pushPage(`<div class="nav">${backBtn}<span class="t">Game Centre</span><span style="width:60px"></span></div><div id="gc"><div class="wrap"><div class="skel" style="height:220px;border-radius:26px"></div></div></div>`);
+  const p = pushPage(`<div class="nav">${backBtn}<span class="t">Game Centre</span><button class="back" data-gchat="${id}" style="font-size:15px;white-space:nowrap">💬 Chat</button></div><div id="gc"><div class="wrap"><div class="skel" style="height:220px;border-radius:26px"></div></div></div>`);
   p.scrollTop = 0;
   await loadGame(true);
 }
@@ -413,8 +417,10 @@ async function loadGame(first) {
     const land = await api(`/api/nhl/v1/gamecenter/${pg.id}/landing`);
     if (!S.page || S.page.id !== pg.id) return;
     pg.land = land;
-    if (pg.tab === 'shots' || LIVE.has(land.gameState) || first) pg.pbp = await api(`/api/nhl/v1/gamecenter/${pg.id}/play-by-play`).catch(() => pg.pbp);
-    if (pg.tab === 'players') pg.box = await api(`/api/nhl/v1/gamecenter/${pg.id}/boxscore`).catch(() => pg.box);
+    const pre = nhlStatus(land).pre;
+    if (!pre && (['shots', 'stats', 'feed'].includes(pg.tab) || first)) pg.pbp = await api(`/api/nhl/v1/gamecenter/${pg.id}/play-by-play`).catch(() => pg.pbp);
+    if (!pre && pg.tab === 'stats') pg.rail = await api(`/api/nhl/v1/gamecenter/${pg.id}/right-rail`).catch(() => pg.rail);
+    if (!pre && (pg.tab === 'players' || (pg.tab === 'stats' && (!pg.box || Date.now() - (pg.boxT || 0) > 30000)))) { pg.box = await api(`/api/nhl/v1/gamecenter/${pg.id}/boxscore`).catch(() => pg.box); pg.boxT = Date.now(); }
     drawGame();
   } catch (e) { const gc = $('#gc'); if (gc) gc.innerHTML = `<div class="empty"><div class="big">📡</div>Couldn't load this game.<br><small>${esc(e.message)}</small></div>`; }
 }
@@ -435,8 +441,8 @@ function drawGame() {
       <div class="st ${st.live ? 'live' : ''}">${st.live ? '<span class="livedot"></span>' : ''}${pre ? esc(dayStr(g.startTimeUTC, { weekday: 'long', month: 'long', day: 'numeric' })) : esc(st.text)}</div>
       ${pre ? '' : `<div class="sog"><span><b>${sogA}</b> shots</span><span>shots <b>${sogH}</b></span></div><div class="bar2"><i style="width:${(sogA / tot) * 100}%;background:${nhlColor(a.abbrev)}"></i><i style="width:${(sogH / tot) * 100}%;background:${nhlColor(h.abbrev)}"></i></div>`}
     </div>
-    <div class="wrap" style="margin-bottom:12px">${segHTML('gctab', [['summary', 'Summary'], ['shots', 'Shot map'], ['players', 'Players']], pg.tab, true)}</div>
-    <div id="gcbody">${pg.tab === 'summary' ? gameSummary(g) : pg.tab === 'shots' ? shotMap(g, pg.pbp) : playersTab(pg.box)}</div>`;
+    <div class="wrap" style="margin-bottom:12px">${segHTML('gctab', [['summary', 'Summary'], ['stats', 'Stats'], ['shots', 'Ice'], ['players', 'Players'], ['feed', 'Feed']], pg.tab, true)}</div>
+    <div id="gcbody">${pg.tab === 'summary' ? gameSummary(g) : pg.tab === 'stats' ? statsTab(g, pg) : pg.tab === 'shots' ? shotMap(g, pg.pbp) : pg.tab === 'feed' ? feedTab(g, pg.pbp) : playersTab(pg.box)}</div>`;
   placeSegs(gc);
   if (prev && prev !== pg.lastScore) bumpScores([[g.id, a.score, h.score, a.abbrev, h.abbrev]]), (S.prevScores[g.id] = pg.lastScore);
 }
@@ -509,13 +515,13 @@ function shotMap(g, pbp) {
     ${[[-69, 22], [-69, -22], [69, 22], [69, -22]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="15" fill="none" stroke="#ff453a" stroke-opacity=".35" stroke-width=".5"/><circle cx="${x}" cy="${y}" r="1" fill="#ff453a" fill-opacity=".6"/>`).join('')}
     <text x="-60" y="2" font-size="7" fill="rgba(255,255,255,.12)" text-anchor="middle" font-weight="800">${g.awayTeam.abbrev}</text>
     <text x="60" y="2" font-size="7" fill="rgba(255,255,255,.12)" text-anchor="middle" font-weight="800">${g.homeTeam.abbrev}</text>
-    ${marks.map(dot).join('')}
+    ${S.iceView === 'heat' ? `<defs><filter id="hb" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter><clipPath id="rc"><rect x="-100" y="-42.5" width="200" height="85" rx="28"/></clipPath></defs><g clip-path="url(#rc)" filter="url(#hb)">${marks.map((m) => `<circle cx="${m.x}" cy="${-m.y}" r="${m.t === 'goal' ? 9 : 7}" fill="${m.home ? ch : ca}" fill-opacity="${m.t === 'goal' ? .55 : .3}"/>`).join('')}</g>${marks.filter((m) => m.t === 'goal').map(dot).join('')}` : marks.map(dot).join('')}
   </svg>`;
   const maxT = Math.max(3600, ...timeline.a.map((p) => p[0]), ...timeline.h.map((p) => p[0])), maxN = Math.max(5, na, nh);
   const pl = (arr, c) => `<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" points="${arr.concat([[Math.min(maxT, arr[arr.length - 1][0] + 1), arr[arr.length - 1][1]]]).map(([t, n]) => `${(t / maxT) * 300},${100 - (n / maxN) * 94}`).join(' ')}"/>`;
   const lbl = [600, 1800, 3000].map((t, i) => `<text x="${(t / maxT) * 300}" y="114" font-size="8" fill="rgba(255,255,255,.45)" text-anchor="middle" font-weight="600">${['1st', '2nd', '3rd'][i]}</text>`).join('') + (maxT > 3600 ? `<text x="${((3600 + maxT) / 2 / maxT) * 300}" y="114" font-size="8" fill="rgba(255,255,255,.45)" text-anchor="middle" font-weight="600">OT</text>` : '');
   const chart = `<svg viewBox="0 0 300 118" style="width:100%;display:block">${lbl}${[1, 2, 3].filter((i) => i * 1200 < maxT).map((i) => `<line x1="${(i * 1200 / maxT) * 300}" x2="${(i * 1200 / maxT) * 300}" y1="0" y2="100" stroke="rgba(255,255,255,.1)" stroke-dasharray="2 3"/>`).join('')}<line x1="0" x2="300" y1="100" y2="100" stroke="rgba(255,255,255,.15)"/>${pl(timeline.a, ca)}${pl(timeline.h, ch)}</svg>`;
-  return `<div class="panel">${rink}<div class="legend"><span><i style="background:${ca}"></i>${g.awayTeam.abbrev} attacks ←</span><span>${g.homeTeam.abbrev} attacks →<i style="background:${ch}"></i></span><span>⊕ goal · faded = missed</span></div></div>
+  return `<div class="wrap" style="margin-bottom:10px">${segHTML('icev', [['dots', 'Every shot'], ['heat', 'Heat map']], S.iceView || 'dots', true)}</div><div class="panel">${rink}<div class="legend"><span><i style="background:${ca}"></i>${g.awayTeam.abbrev} attacks ←</span><span>${g.homeTeam.abbrev} attacks →<i style="background:${ch}"></i></span><span>⊕ goal · faded = missed</span></div></div>
     <div class="panel"><h4>Shot momentum</h4>${chart}<div class="legend" style="padding-top:8px"><span><i style="background:${ca}"></i>${g.awayTeam.abbrev} ${na}</span><span><i style="background:${ch}"></i>${g.homeTeam.abbrev} ${nh}</span></div></div>`;
 }
 function playersTab(box) {
@@ -527,11 +533,11 @@ function playersTab(box) {
   const gl = pb.goalies || [];
   const ab = (box[side] || {}).abbrev || '';
   return `<div class="wrap" style="margin-bottom:10px">${segHTML('side', [['awayTeam', (box.awayTeam || {}).abbrev || 'Away'], ['homeTeam', (box.homeTeam || {}).abbrev || 'Home']], side, true)}</div>
-    <div class="panel" style="overflow-x:auto"><table class="t"><thead><tr><th>Skater</th><th>G</th><th>A</th><th>P</th><th>SOG</th><th>+/−</th><th>TOI</th></tr></thead><tbody>
-    ${sk.map((p) => `<tr><td class="nm"><span class="rk">${p.sweaterNumber ?? ''}</span>${esc(nm(p))}</td><td>${p.goals ?? 0}</td><td>${p.assists ?? 0}</td><td><b>${p.points ?? 0}</b></td><td>${p.sog ?? 0}</td><td>${p.plusMinus ?? 0}</td><td>${p.toi || ''}</td></tr>`).join('')}
+    <div class="panel" style="overflow-x:auto"><table class="t"><thead><tr><th>Skater</th><th>G</th><th>A</th><th>P</th><th>SOG</th><th>+/−</th><th>HIT</th><th>BLK</th><th>FO%</th><th>SHF</th><th>TOI</th></tr></thead><tbody>
+    ${sk.map((p) => `<tr><td class="nm"><span class="rk">${p.sweaterNumber ?? ''}</span>${esc(nm(p))}</td><td>${p.goals ?? 0}</td><td>${p.assists ?? 0}</td><td><b>${p.points ?? 0}</b></td><td>${p.sog ?? 0}</td><td>${p.plusMinus ?? 0}</td><td>${p.hits ?? 0}</td><td>${p.blockedShots ?? 0}</td><td>${p.faceoffWinningPctg ? Math.round(p.faceoffWinningPctg * 100) : '—'}</td><td>${p.shifts ?? ''}</td><td>${p.toi || ''}</td></tr>`).join('')}
     </tbody></table></div>
-    <div class="panel" style="overflow-x:auto"><table class="t"><thead><tr><th>Goalie</th><th>SV/SA</th><th>SV%</th><th>TOI</th></tr></thead><tbody>
-    ${gl.map((p) => `<tr><td class="nm"><span class="rk">${p.sweaterNumber ?? ''}</span>${esc(nm(p))}</td><td>${p.saveShotsAgainst || '—'}</td><td>${p.savePctg != null ? (+p.savePctg).toFixed(3) : '—'}</td><td>${p.toi || ''}</td></tr>`).join('')}
+    <div class="panel" style="overflow-x:auto"><table class="t"><thead><tr><th>Goalie</th><th>SV/SA</th><th>SV%</th><th>EV</th><th>PP</th><th>SH</th><th>TOI</th></tr></thead><tbody>
+    ${gl.map((p) => `<tr><td class="nm"><span class="rk">${p.sweaterNumber ?? ''}</span>${esc(nm(p))}</td><td>${p.saveShotsAgainst || '—'}</td><td>${p.savePctg != null ? (+p.savePctg).toFixed(3) : '—'}</td><td>${p.evenStrengthShotsAgainst || '—'}</td><td>${p.powerPlayShotsAgainst || '—'}</td><td>${p.shorthandedShotsAgainst || '—'}</td><td>${p.toi || ''}</td></tr>`).join('')}
     </tbody></table></div>`;
 }
 
@@ -636,6 +642,8 @@ function newPoolSheet(season, demo) {
     <input class="field" id="pName" value="${demo ? 'Practice Pool' : 'The Boys ' + season}" placeholder="Pool name" style="margin-bottom:12px">
     <div class="lbl" style="margin-top:4px">People (2–8)</div>
     <div id="pNames" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${names.map((n, i) => `<input class="field" style="height:44px;font-size:16px" placeholder="Person ${i + 1}" value="${esc(n)}" maxlength="20">`).join('')}</div>
+    <div class="lbl">Buy-in per person</div>
+    <div style="display:flex;align-items:center;gap:8px"><span style="font-size:22px;font-weight:700;color:var(--dim)">$</span><input class="field" id="pBuy" inputmode="numeric" pattern="[0-9]*" maxlength="3" value="20" style="flex:1"></div>
     <div class="lbl">Commissioner PIN</div>
     <input class="field" id="pPin" inputmode="numeric" pattern="[0-9]*" maxlength="8" placeholder="4–8 digits (for draw, undo, reset)">
     <button class="btn block" id="pCreate" style="margin-top:16px">Create pool</button>`, (sh) => {
@@ -644,7 +652,7 @@ function newPoolSheet(season, demo) {
       const members = $$('#pNames input', sh).map((i) => i.value.trim()).filter(Boolean);
       const pin = $('#pPin', sh).value.trim();
       try {
-        const p = await api('/api/pool', { method: 'POST', body: { action: 'create', name: $('#pName', sh).value, season, demo, members, pin } });
+        const p = await api('/api/pool', { method: 'POST', body: { action: 'create', name: $('#pName', sh).value, season, demo, members, pin, buyIn: +($('#pBuy', sh).value || 0) } });
         store.set('pool.' + p.id + '.pin', pin);
         const meIdx = p.members.findIndex((m) => m.toLowerCase() === (ME.nick || '').toLowerCase());
         if (meIdx >= 0) store.set('pool.' + p.id + '.me', meIdx);
@@ -670,12 +678,13 @@ async function renderPoolDetail(v, id, quiet) {
   const me = poolMe(id);
   const meLine = me == null ? `<button class="owner" data-whoami style="background:rgba(10,132,255,.2);color:#8cc4ff">Who are you?</button>` : `<span class="owner" data-whoami style="cursor:pointer">You: ${esc(p.members[me])}</span>`;
   const html = `<div class="head" style="padding-top:2px"><div><div class="sub">${p.season} PLAYOFFS${p.demo ? ' · PRACTICE' : ''}</div><h1 style="font-size:28px">${esc(p.name)}</h1></div>${meLine}</div>
-    <div style="margin-bottom:14px">${segHTML('poolv', [['draft', 'Draft'], ['bracket', 'Bracket'], ['table', 'Standings']], S.poolView, true)}</div>
+    <div style="margin-bottom:14px">${segHTML('poolv', [['draft', 'Draft'], ['bracket', 'Bracket'], ['table', 'Standings'], ['pot', 'Pot']], S.poolView, true)}</div>
     <div id="pv"></div>`;
   $('#pd').innerHTML = html; placeSegs($('#pd'));
   const pv = $('#pv');
   if (S.poolView === 'draft') drawDraft(pv, p, field, prev);
   else if (S.poolView === 'bracket') drawBracket(pv, p, br);
+  else if (S.poolView === 'pot') drawPot(pv, p, br);
   else drawTable(pv, p, br);
   clearTimeout(poolPoll);
   if (!done || (!p.demo && br && !br.series?.find((s) => s.playoffRound === 4 && s.winningTeamId))) poolPoll = setTimeout(() => { if (S.tab === 'pool' && S.poolId === id && !$('#sheet.on')) renderPoolDetail(v, id, true); else poolPoll = setTimeout(() => renderPoolDetail(v, id, true), 4000); }, done ? 60000 : 3500);
@@ -769,7 +778,7 @@ function drawTable(pv, p, br) {
 async function poolAction(action, extra = {}) {
   const p = S.pool; if (!p) return;
   let pin = poolPin(p.id);
-  if (['draw', 'undo', 'reset', 'delete'].includes(action) && !pin) { toast('Commissioner PIN needed'); return; }
+  if (['draw', 'undo', 'reset', 'delete', 'paid', 'buyin'].includes(action) && !pin) { toast('Commissioner PIN needed'); return; }
   try {
     S.pool = await api('/api/pool/' + p.id, { method: 'POST', body: { action, pin, ...extra } });
     buzz(12);
@@ -796,6 +805,235 @@ function commishSheet() {
     ${pin ? `<div class="list"><div class="li" data-cm="share" style="cursor:pointer"><span class="grow">Share pool link</span></div><div class="li" data-cm="reset" style="cursor:pointer"><span class="grow" style="color:#ff9f0a">Reset draft (redraw order, clear picks)</span></div><div class="li" data-cm="delete" style="cursor:pointer"><span class="grow" style="color:#ff453a">Delete pool</span></div><div class="li" data-cm="lock" style="cursor:pointer"><span class="grow" style="color:var(--dim)">Remove commissioner access from this device</span></div></div>` : ''}`, (sh) => {
     const ok = $('#cOk', sh); if (ok) ok.onclick = () => { store.set('pool.' + p.id + '.pin', $('#cPin', sh).value.trim()); closeSheet(); toast('Unlocked — actions will check the PIN'); renderPoolDetail($('#view'), p.id, true); };
   });
+}
+
+
+/* ============ GAME STATS ============ */
+const STAT_LABEL = { sog: 'Shots on goal', faceoffWinningPctg: 'Faceoff %', faceoffWins: 'Faceoffs won', powerPlay: 'Power play', powerPlayPctg: 'Power play %', pim: 'Penalty minutes', hits: 'Hits', blockedShots: 'Blocked shots', giveaways: 'Giveaways', takeaways: 'Takeaways' };
+const camel = (k) => STAT_LABEL[k] || k.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase());
+function numOf(v) { if (v == null) return 0; if (typeof v === 'number') return v; const m = String(v).match(/^(\d+)\s*\/\s*(\d+)$/); return m ? +m[1] : parseFloat(v) || 0; }
+function fmtStat(k, v) { if (v == null) return '—'; if (/Pctg$/.test(k)) return Math.round(+v * 100) + '%'; return esc(String(v)); }
+function cmpRow(label, av, hv, na, nh, ca, ch, invert) {
+  const tot = na + nh || 1, aw = (na / tot) * 100;
+  const lead = invert ? (na < nh ? 'a' : nh < na ? 'h' : '') : (na > nh ? 'a' : nh > na ? 'h' : '');
+  return `<div class="cmp"><div class="cv ${lead === 'a' ? 'lead' : ''}">${av}</div><div class="cl">${label}<div class="cb"><i style="width:${aw}%;background:${ca}"></i><i style="width:${100 - aw}%;background:${ch}"></i></div></div><div class="cv r ${lead === 'h' ? 'lead' : ''}">${hv}</div></div>`;
+}
+/** shot quality from play-by-play: attempts, high-danger chances and a simple expected-goals estimate */
+function shotQuality(g, pbp) {
+  const hid = (pbp.homeTeam || {}).id, out = { a: { att: 0, hd: 0, xg: 0, sog: 0 }, h: { att: 0, hd: 0, xg: 0, sog: 0 } };
+  for (const p of pbp.plays || []) {
+    const t = p.typeDescKey, d = p.details || {};
+    if (!['shot-on-goal', 'goal', 'missed-shot', 'blocked-shot'].includes(t)) continue;
+    const pd = p.periodDescriptor || {}; if (pd.periodType === 'SO') continue;
+    const home = (t === 'blocked-shot' ? d.eventOwnerTeamId !== hid : d.eventOwnerTeamId === hid);
+    const side = home ? out.h : out.a; side.att++;
+    if (t === 'blocked-shot' || d.xCoord == null) continue;
+    if (t !== 'missed-shot') side.sog++;
+    const netX = d.xCoord >= 0 ? 89 : -89, dx = Math.abs(netX - d.xCoord), dy = Math.abs(d.yCoord || 0);
+    const dist = Math.hypot(dx, dy), ang = Math.atan2(dy, Math.max(dx, .1)) * 180 / Math.PI;
+    let xg = 0.42 * Math.exp(-dist / 13) * Math.max(0.15, 1 - ang / 100);
+    if (/rebound|tip|deflect/i.test(d.shotType || '')) xg *= 1.5;
+    side.xg += Math.min(0.6, Math.max(0.01, xg));
+    if (dist < 25 && ang < 50) side.hd++;
+  }
+  return out;
+}
+function statsTab(g, pg) {
+  if (nhlStatus(g).pre) return '<div class="empty"><div class="big">📊</div>Live stats start when the puck drops.</div>';
+  const rail = pg.rail, pbp = pg.pbp;
+  if (!rail && !pbp) return '<div class="wrap"><div class="skel" style="height:320px"></div></div>';
+  const a = g.awayTeam, h = g.homeTeam, ca = nhlColor(a.abbrev), ch = nhlColor(h.abbrev);
+  const head = `<div class="cmp head"><div class="cv"><img src="${nhlLogo(a.abbrev)}" alt=""></div><div class="cl"></div><div class="cv r"><img src="${nhlLogo(h.abbrev)}" alt=""></div></div>`;
+  let html = '';
+  if (pbp) {
+    const q = shotQuality(g, pbp);
+    html += `<div class="panel"><h4>Chances</h4>${head}
+      ${cmpRow('Expected goals (est.)', q.a.xg.toFixed(2), q.h.xg.toFixed(2), q.a.xg, q.h.xg, ca, ch)}
+      ${cmpRow('High-danger chances', q.a.hd, q.h.hd, q.a.hd, q.h.hd, ca, ch)}
+      ${cmpRow('Shot attempts', q.a.att, q.h.att, q.a.att, q.h.att, ca, ch)}
+      <div class="note">Expected goals is our own estimate from shot distance and angle. High-danger = from the slot.</div></div>`;
+  }
+  const tgs = (rail && rail.teamGameStats) || [];
+  if (tgs.length) {
+    const invert = new Set(['pim', 'giveaways']);
+    html += `<div class="panel"><h4>Team stats</h4>${head}${tgs.filter((r) => r.category !== 'faceoffWins' && r.category !== 'powerPlayPctg').map((r) => cmpRow(camel(r.category), fmtStat(r.category, r.awayValue), fmtStat(r.category, r.homeValue), numOf(r.awayValue), numOf(r.homeValue), ca, ch, invert.has(r.category))).join('')}</div>`;
+  }
+  const lsp = (rail && rail.linescore && rail.linescore.byPeriod) || [], sbp = (rail && rail.shotsByPeriod) || [];
+  if (lsp.length || sbp.length) {
+    const pers = (lsp.length ? lsp : sbp).map((x) => x.periodDescriptor || { number: x.period });
+    const val = (arr, i, side) => { const r = arr[i]; return r == null ? '—' : (r[side] ?? r[side + 'Score'] ?? r[side + 'Value'] ?? '—'); };
+    html += `<div class="panel" style="overflow-x:auto"><h4>By period</h4><table class="t"><thead><tr><th></th>${pers.map((d) => `<th>${periodLabel(d) || d.number}</th>`).join('')}<th>T</th></tr></thead><tbody>
+      ${['away', 'home'].map((side) => { const t = side === 'away' ? a : h; return `<tr><td class="nm"><div class="tm2"><img src="${nhlLogo(t.abbrev)}" alt="">Goals</div></td>${pers.map((_, i) => `<td>${val(lsp, i, side)}</td>`).join('')}<td><b>${t.score ?? 0}</b></td></tr><tr><td class="nm" style="color:var(--dim)"><div class="tm2"><span style="width:24px"></span>Shots</div></td>${pers.map((_, i) => `<td style="color:var(--dim)">${val(sbp, i, side)}</td>`).join('')}<td style="color:var(--dim)">${t.sog ?? ''}</td></tr>`; }).join('')}
+    </tbody></table></div>`;
+  }
+  const box = pg.box && pg.box.playerByGameStats;
+  if (box) {
+    const top = (side) => [...(box[side].forwards || []), ...(box[side].defense || [])];
+    const leader = (key, label, fmt = (v) => v) => { const all = [...top('awayTeam').map((p) => ({ ...p, ab: a.abbrev })), ...top('homeTeam').map((p) => ({ ...p, ab: h.abbrev }))].filter((p) => p[key] != null); const b = all.sort((x, y) => (y[key] || 0) - (x[key] || 0))[0]; return b && b[key] ? `<div class="li" style="padding-left:0;padding-right:0"><img src="${nhlLogo(b.ab)}" style="width:26px;height:26px" alt=""><span class="grow">${esc((b.name || {}).default || '')}<small>${label}</small></span><b>${fmt(b[key])}</b></div>` : ''; };
+    const toiS = (s) => { const [m, x] = String(s).split(':').map(Number); return m * 60 + (x || 0); };
+    const allP = [...top('awayTeam').map((p) => ({ ...p, ab: a.abbrev })), ...top('homeTeam').map((p) => ({ ...p, ab: h.abbrev }))];
+    const iron = allP.sort((x, y) => toiS(y.toi || '0:0') - toiS(x.toi || '0:0'))[0];
+    html += `<div class="panel"><h4>Game leaders</h4><div class="list" style="background:none;box-shadow:none">${leader('points', 'Points')}${leader('sog', 'Shots')}${leader('hits', 'Hits')}${leader('blockedShots', 'Blocks')}${iron ? `<div class="li" style="padding-left:0;padding-right:0"><img src="${nhlLogo(iron.ab)}" style="width:26px;height:26px" alt=""><span class="grow">${esc((iron.name || {}).default || '')}<small>Most ice time</small></span><b>${iron.toi}</b></div>` : ''}</div></div>`;
+  }
+  return html || '<div class="empty">Stats are loading…</div>';
+}
+function feedTab(g, pbp) {
+  if (nhlStatus(g).pre) return '<div class="empty"><div class="big">📜</div>The play-by-play starts at puck drop.</div>';
+  if (!pbp) return '<div class="wrap"><div class="skel" style="height:300px"></div></div>';
+  const roster = Object.fromEntries((pbp.rosterSpots || []).map((r) => [r.playerId, `${((r.firstName || {}).default || '')[0] || ''}. ${(r.lastName || {}).default || ''}`]));
+  const teamOf = { [(pbp.homeTeam || {}).id]: g.homeTeam.abbrev, [(pbp.awayTeam || {}).id]: g.awayTeam.abbrev };
+  const P = (id) => roster[id] || '';
+  const key = S.feedView !== 'all';
+  const ICON = { goal: '🚨', 'shot-on-goal': '🎯', 'missed-shot': '↗️', 'blocked-shot': '🛡️', hit: '💥', penalty: '⛔', faceoff: '⚪', giveaway: '🔻', takeaway: '🔺', 'period-start': '▶️', 'period-end': '⏸️', 'game-end': '🏁', stoppage: '⏱️' };
+  const line = (p) => {
+    const d = p.details || {}, t = p.typeDescKey, tm = teamOf[d.eventOwnerTeamId] || '';
+    switch (t) {
+      case 'goal': return `<b>GOAL ${tm}</b> · ${esc(P(d.scoringPlayerId))}${d.assist1PlayerId ? ` (${esc(P(d.assist1PlayerId))}${d.assist2PlayerId ? ', ' + esc(P(d.assist2PlayerId)) : ''})` : ''}`;
+      case 'shot-on-goal': return `${tm} shot · ${esc(P(d.shootingPlayerId))}${d.shotType ? ` <span class="dimx">${esc(d.shotType)}</span>` : ''} — saved by ${esc(P(d.goalieInNetId))}`;
+      case 'missed-shot': return `${tm} missed · ${esc(P(d.shootingPlayerId))} <span class="dimx">${esc((d.reason || '').replace(/-/g, ' '))}</span>`;
+      case 'blocked-shot': return `${tm} block · ${esc(P(d.blockingPlayerId))} on ${esc(P(d.shootingPlayerId))}`;
+      case 'hit': return `${tm} hit · ${esc(P(d.hittingPlayerId))} on ${esc(P(d.hitteePlayerId))}`;
+      case 'penalty': return `<b>${tm} penalty</b> · ${esc(P(d.committedByPlayerId) || 'bench')} — ${esc((d.descKey || '').replace(/-/g, ' '))} (${d.duration || 2} min)`;
+      case 'faceoff': return `Faceoff won by ${esc(P(d.winningPlayerId))} <span class="dimx">${tm}</span>`;
+      case 'giveaway': return `${tm} giveaway · ${esc(P(d.playerId))}`;
+      case 'takeaway': return `${tm} takeaway · ${esc(P(d.playerId))}`;
+      case 'period-start': return `<b>Start of the ${periodLabel(p.periodDescriptor)}</b>`;
+      case 'period-end': return `<b>End of the ${periodLabel(p.periodDescriptor)}</b>`;
+      case 'game-end': return '<b>Final</b>';
+      default: return null;
+    }
+  };
+  const keyTypes = new Set(['goal', 'penalty', 'period-start', 'period-end', 'game-end', 'shot-on-goal']);
+  const rows = (pbp.plays || []).filter((p) => !key || keyTypes.has(p.typeDescKey)).slice().reverse().slice(0, 160).map((p) => { const l = line(p); return l ? `<div class="fe ${p.typeDescKey}"><span class="ic">${ICON[p.typeDescKey] || '•'}</span><span class="tx">${l}</span><span class="tm">${periodLabel(p.periodDescriptor)} ${p.timeInPeriod || ''}</span></div>` : ''; }).join('');
+  return `<div class="wrap" style="margin-bottom:10px">${segHTML('feedv', [['key', 'Key plays'], ['all', 'Everything']], key ? 'key' : 'all', true)}</div><div class="panel feed">${rows || '<div class="empty">Nothing yet.</div>'}</div>`;
+}
+
+/* ============ POOL POT ============ */
+function drawPot(pv, p, br) {
+  const buy = p.buyIn || 0, paid = new Set(p.paid || []), admin = !!poolPin(p.id);
+  if (!buy) { pv.innerHTML = `<div class="empty"><div class="big">💰</div>No buy-in set for this pool.${admin ? '<br><br><button class="btn" data-setbuy>Set a buy-in</button>' : ''}</div>`; return; }
+  const N = p.members.length, pot = buy * N, inPot = buy * paid.size;
+  const rows = p.picks.length ? poolTable(p, br) : p.members.map((name, mi) => ({ name, mi }));
+  const first = rows[0], second = rows[1];
+  const started = p.picks.length && (br && (br.series || []).some((s) => s.winningTeamId));
+  pv.innerHTML = `<div class="pot">
+      <div class="k">THE POT</div><div class="amt">$${inPot}<small> of $${pot}</small></div>
+      <div class="bar2" style="height:8px;margin-top:10px"><i style="width:${(paid.size / N) * 100}%;background:var(--good)"></i></div>
+      <p>${paid.size} of ${N} paid · $${buy} each</p>
+      <div class="pay"><div><small>🏆 WINNER GETS</small><b>$${pot - buy}</b>${started && first ? `<span>${esc(first.name)} if it ended now</span>` : ''}</div><div><small>🥈 SECOND GETS</small><b>$${buy} back</b>${started && second ? `<span>${esc(second.name)} if it ended now</span>` : ''}</div></div>
+    </div>
+    <div class="lbl">Who's paid${admin ? ' <span style="text-transform:none;letter-spacing:0;font-weight:500">· tap to mark</span>' : ''}</div>
+    <div class="list">${p.members.map((m, i) => `<div class="li" ${admin ? `data-paid="${i}" style="cursor:pointer"` : ''}><span class="grow"><b>${esc(m)}</b></span>${paid.has(i) ? '<span class="paidchip">Paid ✓</span>' : '<span class="unpaidchip">Not yet</span>'}</div>`).join('')}</div>
+    ${admin ? `<button class="btn block ghost" data-setbuy style="margin-top:14px">Change buy-in</button>` : '<div class="empty" style="padding:14px;font-size:13px">The commissioner marks people as paid.</div>'}`;
+}
+function buyInSheet() {
+  const p = S.pool;
+  sheet(`<h3>Buy-in</h3><p>How much each person puts in. Winner takes the pot minus one buy-in; second place gets their buy-in back.</p><div style="display:flex;align-items:center;gap:8px"><span style="font-size:22px;font-weight:700;color:var(--dim)">$</span><input class="field" id="bAmt" inputmode="numeric" maxlength="3" value="${p.buyIn || 20}" style="flex:1"></div><button class="btn block" id="bOk" style="margin-top:14px">Save</button>`, (sh) => {
+    $('#bOk', sh).onclick = () => { closeSheet(); poolAction('buyin', { buyIn: +$('#bAmt', sh).value || 0 }); };
+  });
+}
+
+/* ============ CHAT ============ */
+const SB_URL = 'https://sfiebsfnhchgvheijrrn.supabase.co';
+const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InNmaWVic2ZuaGNoZ3ZoZWlqcnJuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTIzMzU0MzMsImV4cCI6MjEwNzkxMTQzM30.Igt9hetGj_L9f1ePXeR0rqW9mNI9k8NT44e5-3-UGM8';
+const CHAT = { sb: null, ch: null, fp: '', room: 'general', msgs: {}, unread: store.get('unread', {}), labels: { general: 'Group chat' }, ready: false, err: '' };
+async function groupFp() { const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('dms-chat:' + (ME.group || '').trim().toLowerCase())); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, '0')).join('').slice(0, 40); }
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+async function initChat() {
+  if (CHAT.sb || !ME.group) return;
+  try {
+    CHAT.fp = await groupFp();
+    if (!window.supabase) await loadScript('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js');
+    CHAT.sb = window.supabase.createClient(SB_URL, SB_KEY, { global: { headers: { 'x-grp': CHAT.fp } }, auth: { persistSession: false } });
+    CHAT.ch = CHAT.sb.channel('dms-' + CHAT.fp.slice(0, 24), { config: { broadcast: { self: false } } });
+    CHAT.ch.on('broadcast', { event: 'msg' }, ({ payload }) => onIncoming(payload)).subscribe();
+    CHAT.ready = true; updateChatBadge();
+    if (S.tab === 'chat') renderChat($('#view'));
+  } catch (e) { CHAT.err = e.message || 'Chat unavailable'; if (S.tab === 'chat') renderChat($('#view')); }
+}
+function onIncoming(m) {
+  const list = CHAT.msgs[m.room]; if (list && !list.find((x) => x.id === m.id)) list.push(m);
+  const viewing = S.tab === 'chat' && CHAT.room === m.room && document.visibilityState === 'visible';
+  if (!viewing && m.device !== ME.deviceId) { CHAT.unread[m.room] = (CHAT.unread[m.room] || 0) + 1; store.set('unread', CHAT.unread); updateChatBadge(); }
+  if (m.room.startsWith('game-') && !CHAT.labels[m.room] && m.label) CHAT.labels[m.room] = m.label;
+  if (S.tab === 'chat' && CHAT.room === m.room) { drawMsgs(true); if (m.kind === 'react') burstEmoji(m.body); }
+  else if (S.tab === 'chat') drawRooms();
+}
+function updateChatBadge() { const n = Object.values(CHAT.unread).reduce((a, b) => a + b, 0); const b = $('#chatBadge'); if (b) { b.textContent = n > 9 ? '9+' : n || ''; b.style.display = n ? '' : 'none'; } }
+async function loadRoom(room) {
+  const { data, error } = await CHAT.sb.from('sports_chat').select('id,room,device,nick,body,kind,created_at').eq('grp', CHAT.fp).eq('room', room).order('created_at', { ascending: false }).limit(80);
+  if (error) throw new Error(/relation|does not exist|schema cache/i.test(error.message) ? 'Chat table not set up yet — run the SQL in Supabase.' : error.message);
+  CHAT.msgs[room] = (data || []).reverse();
+}
+function roomList() {
+  const rooms = [['general', 'Group']];
+  const today = S.scoreCache[hockeyToday()];
+  for (const g of (today && today.games) || []) {
+    const fav = ME.nhl.includes(g.awayTeam.abbrev) || ME.nhl.includes(g.homeTeam.abbrev);
+    if (fav || LIVE.has(g.gameState)) { const k = 'game-' + g.id; CHAT.labels[k] = `${g.awayTeam.abbrev} @ ${g.homeTeam.abbrev}`; rooms.push([k, CHAT.labels[k]]); }
+  }
+  for (const k of Object.keys(CHAT.labels)) if (k !== 'general' && !rooms.find((r) => r[0] === k)) rooms.push([k, CHAT.labels[k]]);
+  if (!rooms.find((r) => r[0] === CHAT.room)) rooms.push([CHAT.room, CHAT.labels[CHAT.room] || 'Game']);
+  for (const k of Object.keys(CHAT.unread)) if (CHAT.unread[k] && !rooms.find((r) => r[0] === k)) rooms.push([k, CHAT.labels[k] || 'Game']);
+  return rooms;
+}
+function drawRooms() {
+  const box = $('#rooms'); if (!box) return;
+  box.innerHTML = roomList().map(([k, l]) => `<button data-room="${k}" class="${k === CHAT.room ? 'on' : ''}">${esc(l)}${CHAT.unread[k] && k !== CHAT.room ? ` <span class="ub">${CHAT.unread[k]}</span>` : ''}</button>`).join('');
+}
+async function renderChat(v) {
+  v.innerHTML = `<div class="wrap chatwrap"><div class="head"><div><div class="sub">THE GROUP</div><h1>Chat</h1></div></div><div class="rounds" id="rooms"></div><div id="msgs" class="msgs"><div class="skel" style="height:200px"></div></div></div>
+    <div class="composer" id="composer"><div class="reacts">${['🚨', '🔥', '😤', '🍺', '👏', '😂'].map((e) => `<button data-react="${e}">${e}</button>`).join('')}</div><form id="chatForm"><input id="chatIn" class="field" placeholder="${ME.nick ? 'Message' : 'Set a nickname in You first'}" maxlength="500" autocomplete="off" enterkeyhint="send" ${ME.nick ? '' : 'disabled'}><button class="send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button></form></div>`;
+  drawRooms();
+  $('#chatForm').onsubmit = (e) => { e.preventDefault(); const i = $('#chatIn'); const t = i.value.trim(); if (t) { i.value = ''; sendChat(t); } };
+  if (CHAT.err) { $('#msgs').innerHTML = `<div class="empty">${esc(CHAT.err)}</div>`; return; }
+  if (!CHAT.ready) { initChat(); return; }
+  openRoom(CHAT.room, true);
+}
+async function openRoom(room, first) {
+  CHAT.room = room; CHAT.unread[room] = 0; store.set('unread', CHAT.unread); updateChatBadge(); drawRooms();
+  if (!first && location.hash !== '#chat/' + room) history.replaceState(null, '', '#chat/' + room);
+  const box = $('#msgs'); if (!box) return;
+  if (!CHAT.msgs[room]) box.innerHTML = '<div class="skel" style="height:200px"></div>';
+  else drawMsgs();
+  try { await loadRoom(room); if (CHAT.room === room) drawMsgs(); } catch (e) { if (CHAT.room === room) box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+const timeAgo = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+function drawMsgs(smooth) {
+  const box = $('#msgs'); if (!box) return;
+  const list = CHAT.msgs[CHAT.room] || [];
+  if (!list.length) { box.innerHTML = `<div class="empty"><div class="big">💬</div>${CHAT.room === 'general' ? 'Say something to the group.' : 'Start the game thread.'}</div>`; return; }
+  let html = '', prev = null;
+  for (const m of list) {
+    const mine = m.device === ME.deviceId, gap = !prev || prev.device !== m.device || Date.parse(m.created_at) - Date.parse(prev.created_at) > 300000;
+    if (!prev || dkey(new Date(prev.created_at)) !== dkey(new Date(m.created_at))) html += `<div class="dday">${new Date(m.created_at).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</div>`;
+    if (m.kind === 'react') html += `<div class="react ${mine ? 'me' : ''}"><span>${esc(m.body)}</span><small>${esc(m.nick)}</small></div>`;
+    else html += `<div class="bub ${mine ? 'me' : ''} ${gap ? 'gap' : ''}">${!mine && gap ? `<small class="who">${esc(m.nick)}</small>` : ''}<div class="b">${esc(m.body)}</div>${gap ? `<small class="at">${timeAgo(m.created_at)}</small>` : ''}</div>`;
+    prev = m;
+  }
+  box.innerHTML = html;
+  const v = $('#view'); requestAnimationFrame(() => v.scrollTo({ top: v.scrollHeight, behavior: smooth ? 'smooth' : 'auto' }));
+}
+async function sendChat(text) {
+  if (!CHAT.ready) return toast('Chat is still connecting…');
+  if (!ME.nick) return toast('Set a nickname in the You tab first');
+  const isReact = /^\p{Extended_Pictographic}$/u.test(text) || text.length <= 2 && /\p{Extended_Pictographic}/u.test(text);
+  const row = { grp: CHAT.fp, room: CHAT.room, device: ME.deviceId, nick: ME.nick, body: text, kind: isReact ? 'react' : 'msg' };
+  const temp = { ...row, id: 'tmp' + Date.now(), created_at: new Date().toISOString() };
+  (CHAT.msgs[CHAT.room] = CHAT.msgs[CHAT.room] || []).push(temp); drawMsgs(true); buzz(6);
+  if (isReact) burstEmoji(text);
+  const { data, error } = await CHAT.sb.from('sports_chat').insert(row).select('id,room,device,nick,body,kind,created_at').single();
+  if (error) { toast(error.message); const l = CHAT.msgs[row.room]; l.splice(l.indexOf(temp), 1); drawMsgs(); return; }
+  Object.assign(temp, data);
+  CHAT.ch.send({ type: 'broadcast', event: 'msg', payload: { ...data, label: CHAT.labels[row.room] } });
+  if (!isReact) api('/api/push', { method: 'POST', body: { action: 'chat', deviceId: ME.deviceId, nick: ME.nick, text, room: row.room, label: CHAT.labels[row.room] || 'Group chat' } }).catch(() => {});
+}
+function burstEmoji(e) {
+  for (let i = 0; i < 14; i++) {
+    const s = document.createElement('div'); s.textContent = e; s.className = 'floatemoji';
+    s.style.left = 10 + Math.random() * 80 + 'vw'; s.style.animationDelay = Math.random() * 300 + 'ms'; s.style.fontSize = 22 + Math.random() * 22 + 'px';
+    document.body.appendChild(s); setTimeout(() => s.remove(), 2400);
+  }
 }
 
 /* ============ YOU ============ */
@@ -827,7 +1065,7 @@ function drawAlerts() {
   else if (ME.subscribed && Notification.permission === 'granted') top = `<div class="li"><span style="font-size:22px">🔔</span><span class="grow"><b>Alerts are on</b><small>For ${[...ME.nhl, ...ME.cfl].join(', ') || 'no teams yet — pick some below'}</small></span><button class="btn ghost" style="height:34px;padding:0 12px;font-size:13px" data-test-push>Test</button></div>`;
   else top = `<div class="li"><span style="font-size:22px">🔕</span><span class="grow"><b>Alerts are off</b><small>${Notification.permission === 'denied' ? 'Notifications are blocked in Settings for this app.' : 'Goals, puck drop, finals, close games.'}</small></span><button class="btn" style="height:36px;padding:0 14px;font-size:14px" data-enable-push>Turn on</button></div>`;
   const tog = (k, label, sub) => `<div class="li"><span class="grow">${label}<small>${sub}</small></span><button class="switch ${ME.alerts[k] ? 'on' : ''}" data-pref="${k}" role="switch" aria-checked="${!!ME.alerts[k]}"></button></div>`;
-  box.innerHTML = `<div class="list">${top}${tog('goals', 'Goals', 'Scorer, assists and the new score')}${tog('start', 'Puck drop', 'When your team’s game starts')}${tog('close', 'Close & late', 'Tied or one-goal game, under 5 min left')}${tog('final', 'Final score', 'Win or loss, as soon as it ends')}${tog('pool', 'Pool results', 'When your pool teams win or lose a series')}</div>`;
+  box.innerHTML = `<div class="list">${top}${tog('goals', 'Goals', 'Scorer, assists and the new score')}${tog('start', 'Puck drop', 'When your team’s game starts')}${tog('close', 'Close & late', 'Tied or one-goal game, under 5 min left')}${tog('final', 'Final score', 'Win or loss, as soon as it ends')}${tog('pool', 'Pool results', 'When your pool teams win or lose a series')}${tog('chat', 'Chat messages', 'When the guys post in the chat')}</div>`;
 }
 
 /* ============ push ============ */
@@ -907,12 +1145,16 @@ document.addEventListener('click', (e) => {
     $$('button', seg.parentNode).forEach((b) => b.classList.toggle('on', b === seg)); placeSegs(seg.parentNode.parentNode); buzz(5);
     if (id === 'league') { S.league = v; store.set('league', v); setTimeout(render, 120); }
     else if (id === 'stand') { S.standView = v; store.set('standView', v); drawNhlStandings(); }
-    else if (id === 'gctab') { S.page.tab = v; drawGame(); if (v !== 'summary') loadGame(); }
+    else if (id === 'gctab') { S.page.tab = v; drawGame(); loadGame(); }
+    else if (id === 'icev') { S.iceView = v; drawGame(); }
+    else if (id === 'feedv') { S.feedView = v; drawGame(); }
+    else if (id === 'chatroom') { openRoom(v); }
     else if (id === 'side') { S.page.side = v; drawGame(); }
     else if (id === 'poolv') { S.poolView = v; renderPoolDetail($('#view'), S.poolId, true); }
     return;
   }
   const d = t.closest('[data-date]'); if (d) { const k = d.dataset.date; return setDate(k, k > S.date ? 1 : -1); }
+  const rm = t.closest('[data-room]'); if (rm) { buzz(5); return openRoom(rm.dataset.room); }
   const wk = t.closest('[data-week]'); if (wk) { S.cflWeek = +wk.dataset.week; buzz(5); return drawCfl(); }
   const gm = t.closest('[data-game]'); if (gm) { S.cameFromApp = true; buzz(6); return go('game/' + gm.dataset.game); }
   const tm = t.closest('[data-team]'); if (tm) { const [k, ab] = tm.dataset.team.split(':'); return toggleTeam(k, ab, tm); }
@@ -927,6 +1169,10 @@ document.addEventListener('click', (e) => {
   if (t.closest('[data-whoami]')) return whoAmISheet();
   if (t.closest('[data-pool-menu]')) return commishSheet();
   const iam = t.closest('[data-iam]'); if (iam) { const i = +iam.dataset.iam; store.set('pool.' + S.pool.id + '.me', i < 0 ? null : i); closeSheet(); renderPoolDetail($('#view'), S.pool.id, true); return; }
+  const pd = t.closest('[data-paid]'); if (pd) { if (!poolPin(S.pool.id)) { toast('Only the commissioner can mark payments'); return; } return poolAction('paid', { member: +pd.dataset.paid }); }
+  if (t.closest('[data-setbuy]')) return buyInSheet();
+  const gch = t.closest('[data-gchat]'); if (gch) { const g = S.page && S.page.land; CHAT.labels['game-' + gch.dataset.gchat] = g ? `${g.awayTeam.abbrev} @ ${g.homeTeam.abbrev}` : 'Game'; return go('chat/game-' + gch.dataset.gchat); }
+  const rx = t.closest('[data-react]'); if (rx) return sendChat(rx.dataset.react);
   const cm = t.closest('[data-cm]'); if (cm) {
     const a = cm.dataset.cm; closeSheet();
     if (a === 'share') { const url = location.origin + '/#pool/' + S.pool.id; if (navigator.share) navigator.share({ title: S.pool.name, url }).catch(() => {}); else navigator.clipboard.writeText(url).then(() => toast('Link copied')); }
@@ -985,7 +1231,7 @@ setInterval(() => {
 }, 10000);
 setInterval(() => { if (S.tab === 'scores' && !pageEl && S.league === 'nhl') loadNhlDay(); }, 90000);
 setInterval(tickCountdowns, 1000);
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (S.tab === 'scores' && S.league === 'nhl') { const t = hockeyToday(); if (S.date !== t && !S.userPickedDate) S.date = t; render(); } if (pageEl && S.page && S.page.league === 'nhl') loadGame(); } });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (S.tab === 'scores' && S.league === 'nhl') { const t = hockeyToday(); if (S.date !== t && !S.userPickedDate) S.date = t; render(); } if (pageEl && S.page && S.page.league === 'nhl') loadGame(); if (S.tab === 'chat' && CHAT.ready) openRoom(CHAT.room); } });
 addEventListener('hashchange', route);
 addEventListener('resize', () => placeSegs());
 
@@ -998,6 +1244,7 @@ async function boot() {
   loadNhlTeams().then(() => { if (S.tab === 'scores' && S.league === 'nhl' && S.scoreCache[S.date]) drawNhlDay(S.scoreCache[S.date]); }).catch(() => {});
   if (!ME.onboarded || !ME.group) { onboarding(0); return; }
   route();
+  setTimeout(initChat, 1200);
   // keep the subscription's team list fresh
   queueSubSync();
 }
