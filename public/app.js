@@ -28,6 +28,18 @@ const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.p
 const NHL_COLORS = { ANA: '#F47A38', BOS: '#FFB81C', BUF: '#2F64C4', CGY: '#D2001C', CAR: '#CE1126', CHI: '#CF0A2C', COL: '#8A2B4F', CBJ: '#2D5BAA', DAL: '#00A651', DET: '#CE1126', EDM: '#FF4C00', FLA: '#C8102E', LAK: '#A2AAAD', MIN: '#2E7D4F', MTL: '#AF1E2D', NSH: '#FFB81C', NJD: '#CE1126', NYI: '#00539B', NYR: '#1E5AD2', OTT: '#DA1A32', PHI: '#F74902', PIT: '#FCB514', SJS: '#00A3AD', SEA: '#68A2B9', STL: '#2C5DB8', TBL: '#2056B5', TOR: '#2A5CC4', UTA: '#6CACE4', VAN: '#1D4FA0', VGK: '#B4975A', WSH: '#D3203A', WPG: '#1F6FC5' };
 const nhlLogo = (a) => `https://assets.nhle.com/logos/nhl/svg/${a}_dark.svg`;
 const nhlColor = (a) => NHL_COLORS[a] || '#555';
+const NHL_ALT = { ANA: '#B9975B', BOS: '#E5E5E5', BUF: '#FCB514', CGY: '#F1BE48', CAR: '#A2AAAD', CHI: '#FFD100', COL: '#6CACE4', CBJ: '#CE1126', DAL: '#A5ACAF', DET: '#E5E5E5', EDM: '#2D5BAA', FLA: '#B9975B', LAK: '#E5E5E5', MIN: '#EAAA00', MTL: '#2D5BAA', NSH: '#2D5BAA', NJD: '#E5E5E5', NYI: '#F47D30', NYR: '#CE1126', OTT: '#C69214', PHI: '#E5E5E5', PIT: '#E5E5E5', SJS: '#EA7200', SEA: '#E9072B', STL: '#FCB514', TBL: '#E5E5E5', TOR: '#E5E5E5', UTA: '#E5E5E5', VAN: '#00843D', VGK: '#B4B4B4', WSH: '#2D5BAA', WPG: '#AC162C' };
+const rgb = (hx) => { const n = parseInt(hx.slice(1), 16); return [n >> 16 & 255, n >> 8 & 255, n & 255]; };
+const colorDist = (x, y) => { const [a, b, c] = rgb(x), [d, e, f] = rgb(y); return Math.hypot(a - d, b - e, c - f); };
+/** colours for a matchup that are guaranteed to look different (e.g. OTT vs CAR are both red) */
+function gameColors(away, home) {
+  const ch = nhlColor(home); let ca = nhlColor(away);
+  if (colorDist(ca, ch) < 130) {
+    const alt = NHL_ALT[away];
+    ca = alt && colorDist(alt, ch) >= 130 ? alt : '#E5E5E5';
+  }
+  return [ca, ch];
+}
 const NHL = { teams: [], byAbbr: {} }; // filled from standings
 
 /* ============ state ============ */
@@ -332,14 +344,15 @@ function drawGame() {
   const sogA = a.sog ?? 0, sogH = h.sog ?? 0, tot = sogA + sogH || 1;
   const pre = st.pre;
   const prev = pg.lastScore; pg.lastScore = `${a.score}-${h.score}`;
-  gc.innerHTML = `<div class="board" style="--ca:${nhlColor(a.abbrev)};--ch:${nhlColor(h.abbrev)}">
+  const [gca, gch] = gameColors(a.abbrev, h.abbrev);
+  gc.innerHTML = `<div class="board" style="--ca:${gca};--ch:${gch}">
       <div class="mu">
         <div class="tm"><img src="${nhlLogo(a.abbrev)}" alt=""><b>${esc(nm(a))}</b><small>${esc(place(a))}</small></div>
         <div>${pre ? `<div class="sc" style="font-size:30px">${esc(timeStr(g.startTimeUTC))}</div>` : `<div class="sc"><span data-s="${g.id}-a">${a.score ?? 0}</span><i>–</i><span data-s="${g.id}-h">${h.score ?? 0}</span></div>`}</div>
         <div class="tm"><img src="${nhlLogo(h.abbrev)}" alt=""><b>${esc(nm(h))}</b><small>${esc(place(h))}</small></div>
       </div>
       <div class="st ${st.live ? 'live' : ''}">${st.live ? '<span class="livedot"></span>' : ''}${pre ? esc(dayStr(g.startTimeUTC, { weekday: 'long', month: 'long', day: 'numeric' })) : esc(st.text)}</div>
-      ${pre ? '' : `<div class="sog"><span><b>${sogA}</b> shots</span><span>shots <b>${sogH}</b></span></div><div class="bar2"><i style="width:${(sogA / tot) * 100}%;background:${nhlColor(a.abbrev)}"></i><i style="width:${(sogH / tot) * 100}%;background:${nhlColor(h.abbrev)}"></i></div>`}
+      ${pre ? '' : `<div class="sog"><span><b>${sogA}</b> shots</span><span>shots <b>${sogH}</b></span></div><div class="bar2"><i style="width:${(sogA / tot) * 100}%;background:${gca}"></i><i style="width:${(sogH / tot) * 100}%;background:${gch}"></i></div>`}
     </div>
     <div class="wrap" style="margin-bottom:12px">${segHTML('gctab', [['summary', 'Summary'], ['stats', 'Stats'], ['shots', 'Ice'], ['players', 'Players'], ['feed', 'Feed']], pg.tab, true)}</div>
     <div id="gcbody">${pg.tab === 'summary' ? gameSummary(g) : pg.tab === 'stats' ? statsTab(g, pg) : pg.tab === 'shots' ? shotMap(g, pg.pbp) : pg.tab === 'feed' ? feedTab(g, pg.pbp) : playersTab(pg.box, g)}</div>`;
@@ -382,7 +395,7 @@ function shotMap(g, pbp) {
   if (nhlStatus(g).pre) return '<div class="empty"><div class="big">🎯</div>The shot map fills in once the puck drops.</div>';
   if (!pbp) return '<div class="wrap"><div class="skel" style="height:240px"></div></div>';
   const hid = (pbp.homeTeam || {}).id, aid = (pbp.awayTeam || {}).id;
-  const ca = nhlColor(g.awayTeam.abbrev), ch = nhlColor(g.homeTeam.abbrev);
+  const [ca, ch] = gameColors(g.awayTeam.abbrev, g.homeTeam.abbrev);
   const marks = [], timeline = { a: [[0, 0]], h: [[0, 0]] };
   let na = 0, nh = 0;
   for (const p of pbp.plays || []) {
@@ -770,7 +783,7 @@ function statsTab(g, pg) {
   if (nhlStatus(g).pre) return '<div class="empty"><div class="big">📊</div>Live stats start when the puck drops.</div>';
   const rail = pg.rail, pbp = pg.pbp;
   if (!rail && !pbp) return '<div class="wrap"><div class="skel" style="height:320px"></div></div>';
-  const a = g.awayTeam, h = g.homeTeam, ca = nhlColor(a.abbrev), ch = nhlColor(h.abbrev);
+  const a = g.awayTeam, h = g.homeTeam, [ca, ch] = gameColors(a.abbrev, h.abbrev);
   const head = `<div class="cmp head"><div class="cv"><img src="${nhlLogo(a.abbrev)}" alt=""></div><div class="cl"></div><div class="cv r"><img src="${nhlLogo(h.abbrev)}" alt=""></div></div>`;
   let html = '';
   if (pbp) {
