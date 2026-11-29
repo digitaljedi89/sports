@@ -374,3 +374,30 @@ body.in-chat .composer{display:block}
 .dates button .fd{display:flex;gap:3px;justify-content:center;height:6px;margin-bottom:1px}
 .dates button .fd i{width:6px;height:6px;border-radius:50%;box-shadow:0 0 6px currentColor;animation:reveal .4s var(--spring) both}
 .dates button.on .fd i{box-shadow:none;outline:1.5px solid rgba(0,0,0,.25)}
+
+/* ---- pool records ---- */
+.rtoggle { display: flex; gap: 10px; align-items: center; padding: 10px 12px; margin-bottom: 4px; border-radius: 12px; background: rgba(255,214,10,.08); font-size: 14px; }
+.rtoggle input { width: 18px; height: 18px; accent-color: var(--accent); }
+.rtoggle small { color: var(--dim); }
+.wall .yr { font-weight: 800; font-size: 17px; font-variant-numeric: tabular-nums; color: #ffd60a; min-width: 48px; }
+.rt { background: var(--card, rgba(255,255,255,.05)); border-radius: 14px; overflow: hidden; }
+.rt .rh, .rt .rr { display: grid; grid-template-columns: 28px 1fr 64px 52px 54px; align-items: center; gap: 6px; padding: 10px 12px; font-variant-numeric: tabular-nums; font-size: 14px; }
+.rt .rh { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--dim); padding-bottom: 6px; }
+.rt .rr { border-top: 1px solid rgba(255,255,255,.06); cursor: pointer; }
+.rt .rr > span:not(.g), .rt .rh > span:not(.g) { text-align: right; }
+.rt .rr > .pos { text-align: center !important; color: var(--dim); font-weight: 700; }
+.rt .rh > span:first-child { text-align: center !important; }
+.rt .g { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt .g small { display: block; color: var(--dim); font-size: 11px; }
+#sheet .rt .rh, #sheet .rt .rr { grid-template-columns: 1fr 70px 70px; cursor: default; }
+.rt .up { color: var(--good, #30d158); font-weight: 700; }
+.rt .dn { color: #ff6961; font-weight: 700; }
+.awards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.aw { background: var(--card, rgba(255,255,255,.05)); border-radius: 16px; padding: 14px 12px; display: flex; flex-direction: column; gap: 2px; }
+.aw .ai { font-size: 28px; line-height: 1; margin-bottom: 6px; }
+.aw .at { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: #ffd60a; }
+.aw .aw-who { font-size: 18px; font-weight: 800; margin-top: 2px; }
+.aw .as { font-size: 13px; font-variant-numeric: tabular-nums; }
+.aw .ad { font-size: 11.5px; color: var(--dim); margin-top: 4px; }
+.aw .aw-who small { display: block; font-size: 12px; font-weight: 500; color: var(--dim); margin: 2px 0 4px; }
+#sheet .rt .rh > span:first-child { text-align: left !important; }

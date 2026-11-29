@@ -508,7 +508,10 @@ function ownerOfPick(p, n) { const N = p.members.length; return n <= N ? p.order
 
 async function renderPool(v) {
   if (S.poolId) return renderPoolDetail(v, S.poolId);
-  v.innerHTML = `<div class="wrap"><div class="head"><div><div class="sub">STANLEY CUP PLAYOFFS</div><h1>Pool</h1></div></div><div id="pl"><div class="skel"></div></div></div>`;
+  const top = S.poolTop || 'pools';
+  v.innerHTML = `<div class="wrap"><div class="head"><div><div class="sub">STANLEY CUP PLAYOFFS</div><h1>${top === 'records' ? 'Records' : 'Pool'}</h1></div></div><div style="margin-bottom:14px">${segHTML('pooltop', [['pools', 'Pools'], ['records', 'Records']], top, true)}</div><div id="pl"><div class="skel"></div></div></div>`;
+  placeSegs(v);
+  if (top === 'records') return renderRecords($('#pl'));
   let pools = [];
   try { pools = await api('/api/pool'); } catch (e) { $('#pl').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const season = new Date().getMonth() >= 6 ? new Date().getFullYear() + 1 : new Date().getFullYear();
@@ -748,6 +751,142 @@ function commishSheet() {
     ${pin ? '' : `<input class="field" id="cPin" inputmode="numeric" maxlength="8" placeholder="PIN"><button class="btn block" id="cOk" style="margin-top:10px">Unlock</button>`}
     ${pin ? `<div class="list"><div class="li" data-cm="share" style="cursor:pointer"><span class="grow">Share invite link</span></div><div class="li" data-cm="unlink" style="cursor:pointer"><span class="grow">Fix who's who (unlink a phone)</span></div><div class="li" data-cm="reset" style="cursor:pointer"><span class="grow" style="color:#ff9f0a">Reset draft (redraw order, clear picks)</span></div><div class="li" data-cm="delete" style="cursor:pointer"><span class="grow" style="color:#ff453a">Delete pool</span></div><div class="li" data-cm="lock" style="cursor:pointer"><span class="grow" style="color:var(--dim)">Remove commissioner access from this device</span></div></div>` : ''}`, (sh) => {
     const ok = $('#cOk', sh); if (ok) ok.onclick = () => { store.set('pool.' + p.id + '.pin', $('#cPin', sh).value.trim()); closeSheet(); toast('Unlocked — actions will check the PIN'); renderPoolDetail($('#view'), p.id, true); };
+  });
+}
+
+
+/* ============ POOL RECORDS ============ */
+// Game W-L = every playoff game your teams play (from the series score, e.g. 4–2). Series W-L = series your teams win or lose.
+const rkey = (n) => String(n || '').trim().toLowerCase();
+function poolRecord(p, br) {
+  const own = ownerMap(p), per = {};
+  const get = (n) => per[rkey(n)] || (per[rkey(n)] = { name: n, gw: 0, gl: 0, sw: 0, sl: 0, r1: 0, sweeps: 0, swept: 0, civil: 0, h2h: {} });
+  p.members.forEach(get);
+  let champ = null, finalDone = false;
+  for (const s of (br && br.series) || []) {
+    const t = s.topSeedTeam, b = s.bottomSeedTeam; if (!t || !b) continue;
+    const tw = s.topSeedWins || 0, bw = s.bottomSeedWins || 0, done = !!s.winningTeamId;
+    const ot = own[t.abbrev], ob = own[b.abbrev];
+    const side = (o, team, w, l, opp) => {
+      if (!o) return; const r = get(o), won = done && s.winningTeamId === team.id;
+      r.gw += w; r.gl += l;
+      if (done) { if (won) { r.sw++; if (l === 0) r.sweeps++; } else { r.sl++; if (w === 0) r.swept++; if (s.playoffRound === 1) r.r1++; } }
+      if (opp && rkey(opp) !== rkey(o)) { const h = r.h2h[rkey(opp)] || (r.h2h[rkey(opp)] = { name: opp, gw: 0, gl: 0, sw: 0, sl: 0 }); h.gw += w; h.gl += l; if (done) won ? h.sw++ : h.sl++; }
+    };
+    side(ot, t, tw, bw, ob); side(ob, b, bw, tw, ot);
+    if (ot && ob && rkey(ot) === rkey(ob)) get(ot).civil++;
+    if (s.playoffRound === 4 && done) { finalDone = true; champ = own[(s.winningTeamId === t.id ? t : b).abbrev] || null; }
+  }
+  let second = null;
+  if (finalDone) { const tbl = poolTable({ ...p, demo: false }, br); second = tbl[1] ? tbl[1].name : null; }
+  return { id: p.id, name: p.name, season: p.season, demo: !!p.demo, per, champ, second, done: finalDone };
+}
+async function loadRecords() {
+  const [list, rec] = await Promise.all([api('/api/pool'), api('/api/records')]);
+  const practice = isPoolAdmin() && store.get('recPractice', false);
+  const use = list.filter((x) => x.drawn && x.picks > 0 && (practice || !x.demo));
+  const pools = (await Promise.all(use.map(async (x) => { try { const p = await api('/api/pool/' + x.id); const br = await bracket(p.season); return br && (br.series || []).length ? poolRecord(p, br) : null; } catch (e) { return null; } }))).filter(Boolean);
+  return { past: rec.past || [], pools, practice };
+}
+function aggregateRecords({ past, pools }) {
+  const all = {};
+  const get = (n) => all[rkey(n)] || (all[rkey(n)] = { name: canon[rkey(n)] || n, titles: 0, seconds: 0, years: 0, gw: 0, gl: 0, sw: 0, sl: 0, r1: 0, sweeps: 0, swept: 0, civil: 0, h2h: {} });
+  // champions wall: typed-in winners, plus finished pools (a typed-in year wins over a pool of the same year)
+  // spell names the way they appear in the pools ("dan" typed in → "Dan")
+  const canon = ME.nick ? { [rkey(ME.nick)]: ME.nick } : {}; for (const x of [...past].sort((a, b) => a.year - b.year)) for (const n of [x.name, x.second]) if (n) canon[rkey(n)] = n; for (const pr of [...pools].sort((a, b) => a.season - b.season)) for (const r of Object.values(pr.per)) canon[rkey(r.name)] = r.name;
+  const nm = (n) => (n ? canon[rkey(n)] || n : n);
+  const wall = past.map((x) => ({ ...x, name: nm(x.name), second: nm(x.second), manual: true }));
+  const typedYears = new Set(past.map((x) => x.year));
+  for (const pr of pools) if (pr.done && pr.champ && !typedYears.has(pr.season)) wall.push({ year: pr.season, name: pr.champ, second: pr.second, demo: pr.demo, pool: pr.name });
+  wall.sort((a, b) => b.year - a.year);
+  for (const w of wall) { get(w.name).titles++; if (w.second) get(w.second).seconds++; }
+  for (const pr of pools) for (const r of Object.values(pr.per)) {
+    const a = get(r.name); a.years++;
+    for (const k of ['gw', 'gl', 'sw', 'sl', 'r1', 'sweeps', 'swept', 'civil']) a[k] += r[k];
+    for (const [ok, h] of Object.entries(r.h2h)) { const x = a.h2h[ok] || (a.h2h[ok] = { name: h.name, gw: 0, gl: 0, sw: 0, sl: 0 }); for (const k of ['gw', 'gl', 'sw', 'sl']) x[k] += h[k]; }
+  }
+  const people = Object.values(all);
+  for (const a of people) { a.gp = a.gw + a.gl; a.pct = a.gp ? a.gw / a.gp : null; a.sp = a.sw + a.sl; a.spct = a.sp ? a.sw / a.sp : null; a.hw = 0; a.hl = 0; for (const h of Object.values(a.h2h)) { a.hw += h.gw; a.hl += h.gl; } }
+  return { wall, people };
+}
+const pct3 = (x) => (x == null ? '—' : x === 1 ? '1.000' : x.toFixed(3).replace(/^0/, ''));
+const wl = (w, l) => `${w}–${l}`;
+function awardsFor(people) {
+  const played = people.filter((a) => a.gp > 0);
+  // tb = tie-breaker: among people tied on the main number, the highest tb takes it
+  const pick = (arr, val, dir = 1, tb) => { const vals = arr.map(val).filter((v) => v != null); if (!vals.length) return null; const best = dir > 0 ? Math.max(...vals) : Math.min(...vals); let who = arr.filter((a) => val(a) === best); if (tb && who.length > 1) { const m = Math.max(...who.map(tb)); who = who.filter((a) => tb(a) === m); } return { best, who }; };
+  const defs = [
+    ['👑', 'The Dynasty', 'Most pool titles', () => pick(people, (a) => a.titles || null, 1, (a) => a.seconds), (a, v) => `${v} title${v > 1 ? 's' : ''}`],
+    ['💐', 'Always the Bridesmaid', 'Most second-place finishes', () => pick(people, (a) => a.seconds || null), (a, v) => `${v}× runner-up`],
+    ['🔥', 'Hot Hand', 'Best game win %', () => pick(played, (a) => a.pct, 1, (a) => a.gw), (a) => `${wl(a.gw, a.gl)} · ${pct3(a.pct)}`],
+    ['🍁', 'The Leafs Award', 'Worst game win % — a proud tradition', () => pick(played.filter((a) => a.gl), (a) => a.pct, -1, (a) => a.gl), (a) => `${wl(a.gw, a.gl)} · ${pct3(a.pct)}`],
+    ['🥊', 'Punching Bag', 'Most games lost', () => pick(played, (a) => a.gl || null, 1, (a) => -a.gw), (a) => `${a.gl} losses`],
+    ['🏁', 'The Closer', 'Most series won', () => pick(played, (a) => a.sw || null, 1, (a) => a.gw - a.gl), (a) => `${wl(a.sw, a.sl)} in series`],
+    ['🚪', 'Exit Interview', 'Most series lost', () => pick(played, (a) => a.sl || null, 1, (a) => -a.sw * 100 - (a.gw - a.gl)), (a) => `${a.sl} series lost`],
+    ['⛳', 'Early Tee Time', 'Most first-round exits', () => pick(played, (a) => a.r1 || null, 1, (a) => -a.sw * 100 - (a.gw - a.gl)), (a) => `${a.r1} out in Round 1`],
+    ['🧹', 'Broom Closet', 'Most sweeps', () => pick(played, (a) => a.sweeps || null, 1, (a) => a.sw), (a) => `${a.sweeps} sweep${a.sweeps > 1 ? 's' : ''}`],
+    ['🫠', 'Swept Under the Rug', 'Most times swept', () => pick(played, (a) => a.swept || null, 1, (a) => -a.sw), (a) => `swept ${a.swept}×`],
+    ['😈', 'Head-to-Head Bully', 'Best record against the boys', () => pick(played.filter((a) => a.hw + a.hl), (a) => a.hw - a.hl || null, 1, (a) => a.hw), (a) => `${wl(a.hw, a.hl)} head-to-head`],
+    ['⚔️', 'Civil War', 'Own two teams met each other', () => pick(played, (a) => a.civil || null), (a) => `${a.civil}×`],
+  ];
+  return defs.map(([icon, title, desc, f, line]) => { const r = f(); return r && r.who.length ? { icon, title, desc, who: r.who, line: (a) => line(a, r.best) } : null; }).filter(Boolean);
+}
+async function renderRecords(el) {
+  let data;
+  try { data = await loadRecords(); } catch (e) { el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  if (S.tab !== 'pool' || S.poolTop !== 'records') return;
+  S.rec = data;
+  const { wall, people } = aggregateRecords(data);
+  const admin = isPoolAdmin();
+  const latest = [...data.pools].sort((a, b) => b.season - a.season || a.demo - b.demo)[0];
+  const meK = rkey(ME.nick);
+  const nameCell = (a) => `<b>${esc(a.name)}</b>${rkey(a.name) === meK ? ' <span class="owner">you</span>' : ''}`;
+  const yearRows = latest ? Object.values(latest.per).map((r) => ({ ...r, gp: r.gw + r.gl, pct: r.gw + r.gl ? r.gw / (r.gw + r.gl) : null })).sort((a, b) => (b.pct ?? -1) - (a.pct ?? -1) || b.gw - a.gw || b.sw - a.sw) : [];
+  const games = people.filter((a) => a.gp).sort((a, b) => b.pct - a.pct || b.gw - a.gw || b.titles - a.titles);
+  const series = people.filter((a) => a.sp).sort((a, b) => b.sw - a.sw || (b.spct ?? 0) - (a.spct ?? 0) || a.sl - b.sl);
+  const awards = awardsFor(people);
+  const table = (head, rows) => `<div class="rt"><div class="rh">${head}</div>${rows.join('')}</div>`;
+  el.innerHTML = `
+    ${admin ? `<label class="rtoggle"><input type="checkbox" id="recPr" ${data.practice ? 'checked' : ''}><span>Include practice pools <small>(admin preview, only you see this)</small></span></label>` : ''}
+    <div class="lbl">🏆 Champions</div>
+    ${wall.length ? `<div class="list wall">${wall.map((w) => `<div class="li"><span class="yr">${w.year}</span><div class="grow"><b>${esc(w.name)}</b><small>${w.second ? `Runner-up: ${esc(w.second)}` : w.manual ? 'Added by the commish' : ''}${w.demo ? ' · practice' : ''}${w.note ? ' · ' + esc(w.note) : ''}</small></div>${admin && w.manual ? `<button class="xbtn" data-rec-del="${w.id}" aria-label="Remove">×</button>` : '<span style="font-size:20px">🏆</span>'}</div>`).join('')}</div>` : `<div class="empty" style="padding:14px 6px;text-align:left">No champions yet. ${admin ? 'Add past winners below.' : 'The first one gets crowned in June.'}</div>`}
+    ${admin ? '<button class="btn ghost block" data-rec-add style="margin-top:10px;height:44px">+ Add past winner</button>' : ''}
+
+    <div class="lbl">${latest ? `${latest.season} pool${latest.demo ? ' (practice)' : ''}` : 'This year'}</div>
+    ${latest ? table('<span>#</span><span class="g">Name</span><span>Games</span><span>Pct</span><span>Series</span>', yearRows.map((r, i) => `<div class="rr" data-rec-person="${esc(rkey(r.name))}"><span class="pos">${latest.champ && rkey(latest.champ) === rkey(r.name) ? '🏆' : i + 1}</span><span class="g">${nameCell(r)}</span><span>${wl(r.gw, r.gl)}</span><span>${pct3(r.pct)}</span><span>${wl(r.sw, r.sl)}</span></div>`)) : '<div class="empty" style="padding:14px 6px;text-align:left">Records start counting once this year’s pool is drafted and games are played.</div>'}
+
+    <div class="lbl">All-time · games</div>
+    ${games.length ? table('<span>#</span><span class="g">Name</span><span>W–L</span><span>Pct</span><span>🏆</span>', games.map((a, i) => `<div class="rr" data-rec-person="${esc(rkey(a.name))}"><span class="pos">${i + 1}</span><span class="g">${nameCell(a)}<small>${a.years} pool${a.years > 1 ? 's' : ''}</small></span><span>${wl(a.gw, a.gl)}</span><span>${pct3(a.pct)}</span><span>${a.titles || ''}</span></div>`)) : '<div class="empty" style="padding:14px 6px;text-align:left">Nothing yet. Every playoff game your teams play counts from here on.</div>'}
+
+    <div class="lbl">All-time · series</div>
+    ${series.length ? table('<span>#</span><span class="g">Name</span><span>W–L</span><span>Pct</span><span>R1 out</span>', series.map((a, i) => `<div class="rr" data-rec-person="${esc(rkey(a.name))}"><span class="pos">${i + 1}</span><span class="g">${nameCell(a)}</span><span>${wl(a.sw, a.sl)}</span><span>${pct3(a.spct)}</span><span>${a.r1 || ''}</span></div>`)) : '<div class="empty" style="padding:14px 6px;text-align:left">Series records show up once the first series ends.</div>'}
+    ${games.length ? '<div class="empty" style="padding:6px 6px 0;text-align:left;font-size:12px">Tap a name for their head-to-head record.</div>' : ''}
+
+    <div class="lbl">Awards</div>
+    ${awards.length ? `<div class="awards">${awards.map((w) => `<div class="aw"><div class="ai">${w.icon}</div><div class="at">${w.title}</div><div class="aw-who">${w.who.length > 3 ? `${w.who.length}-way tie<small>${w.who.map((a) => esc(a.name)).join(', ')}</small>` : w.who.map((a) => esc(a.name)).join(' & ')}</div><div class="as">${esc(w.line(w.who[0]))}</div><div class="ad">${w.desc}</div></div>`).join('')}</div>` : '<div class="empty" style="padding:14px 6px;text-align:left">Awards get handed out once there are results. Nobody’s safe.</div>'}
+    <div class="empty" style="padding:18px 6px 4px;text-align:left;font-size:12px">Games: every playoff game your two teams play counts as a win or loss for you. Series: each series your teams win or lose. All-time counts from the ${Math.min(...data.pools.map((x) => x.season), new Date().getFullYear() + 1)} playoffs on.</div>`;
+  const t = $('#recPr', el); if (t) t.onchange = () => { store.set('recPractice', t.checked); renderRecords(el); };
+}
+function recPersonSheet(k) {
+  const { people } = aggregateRecords(S.rec || { past: [], pools: [] });
+  const a = people.find((x) => rkey(x.name) === k); if (!a) return;
+  const hs = Object.values(a.h2h).sort((x, y) => (y.gw - y.gl) - (x.gw - x.gl));
+  sheet(`<h3>${esc(a.name)}</h3><p>${a.titles ? `${'🏆'.repeat(Math.min(a.titles, 6))} ${a.titles} title${a.titles > 1 ? 's' : ''} · ` : ''}Games ${wl(a.gw, a.gl)} · Series ${wl(a.sw, a.sl)}</p>
+    <div class="lbl">Head-to-head</div>
+    ${hs.length ? `<div class="rt"><div class="rh"><span class="g">vs</span><span>Games</span><span>Series</span></div>${hs.map((h) => `<div class="rr"><span class="g"><b>${esc(h.name)}</b></span><span class="${h.gw > h.gl ? 'up' : h.gw < h.gl ? 'dn' : ''}">${wl(h.gw, h.gl)}</span><span>${wl(h.sw, h.sl)}</span></div>`).join('')}</div>` : '<div class="empty" style="padding:10px 0;text-align:left">Their teams haven’t faced anyone else’s yet.</div>'}
+    <button class="btn ghost block" style="margin-top:14px" onclick="closeSheet()">Done</button>`);
+}
+function addWinnerSheet() {
+  sheet(`<h3>Add a past winner</h3><p>For the years before the app. Everyone sees these on the Champions list.</p>
+    <input class="field" id="wYear" inputmode="numeric" maxlength="4" placeholder="Year (e.g. 2024)" style="margin-bottom:10px">
+    <input class="field" id="wName" maxlength="20" placeholder="Champion's nickname" style="margin-bottom:10px">
+    <input class="field" id="wSecond" maxlength="20" placeholder="Runner-up (optional)" style="margin-bottom:10px">
+    <input class="field" id="wNote" maxlength="60" placeholder="Note (optional, e.g. rode the Panthers)">
+    <button class="btn block" id="wOk" style="margin-top:12px">Add</button>`, (sh) => {
+    $('#wOk', sh).onclick = async () => {
+      try { await api('/api/records', { method: 'POST', body: { action: 'addwinner', adminKey: store.get('adminKey', null), year: $('#wYear', sh).value, name: $('#wName', sh).value, second: $('#wSecond', sh).value, note: $('#wNote', sh).value } }); closeSheet(); toast('Added'); renderRecords($('#pl')); }
+      catch (e) { toast(e.message); }
+    };
   });
 }
 
@@ -1126,6 +1265,7 @@ document.addEventListener('click', (e) => {
     else if (id === 'feedv') { S.feedView = v; drawGame(); }
     else if (id === 'chatroom') { openRoom(v); }
     else if (id === 'side') { S.page.side = v; drawGame(); }
+    else if (id === 'pooltop') { S.poolTop = v; renderPool($('#view')); }
     else if (id === 'poolv') { S.poolView = v; renderPoolDetail($('#view'), S.poolId, true); }
     return;
   }
@@ -1137,6 +1277,9 @@ document.addEventListener('click', (e) => {
   if (t.closest('[data-enable-push]')) return enablePush();
   if (t.closest('[data-test-push]')) return api('/api/push', { method: 'POST', body: { action: 'test', deviceId: ME.deviceId } }).then(() => toast('Sent — check your notifications')).catch((er) => toast(er.message));
   if (t.closest('[data-replay-ob]')) return onboarding(0);
+  const rp = t.closest('[data-rec-person]'); if (rp) return recPersonSheet(rp.dataset.recPerson);
+  if (t.closest('[data-rec-add]')) return addWinnerSheet();
+  const rd = t.closest('[data-rec-del]'); if (rd) { if (!confirm('Remove this winner?')) return; return api('/api/records', { method: 'POST', body: { action: 'removewinner', id: rd.dataset.recDel, adminKey: store.get('adminKey', null) } }).then(() => renderRecords($('#pl'))).catch((e) => toast(e.message)); }
   const op = t.closest('[data-open-pool]'); if (op) { S.autoJoined = false; S.reveal = null; S.poolView = null; S.bRound = null; return go('pool/' + op.dataset.openPool); }
   const np = t.closest('[data-new-pool]'); if (np) return newPoolSheet(+np.dataset.newPool, !!np.dataset.demo);
   if (t.closest('[data-draw]')) { t.closest('[data-draw]').disabled = true; return poolAction('draw'); }
