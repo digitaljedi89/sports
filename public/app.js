@@ -854,20 +854,36 @@ function av(nick, size = 28) {
   const ini = String(nick || '?').trim().split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase();
   return `<span class="av" style="--s:${size}px;--h:${h}">${url ? `<img src="${url}" alt="" loading="lazy" onerror="this.remove()">` : ''}<i>${esc(ini)}</i></span>`;
 }
+let picInput = null;
 function pickImage() {
+  // iPhone drops the "chosen" event for a file input that isn't in the page, so keep one hidden in the DOM
   return new Promise((resolve) => {
-    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*';
-    inp.onchange = async () => {
-      const f = inp.files && inp.files[0]; if (!f) return resolve(null);
+    if (picInput) picInput.remove();
+    const inp = (picInput = document.createElement('input'));
+    inp.type = 'file'; inp.accept = 'image/*';
+    inp.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0';
+    document.body.appendChild(inp);
+    let done = false;
+    const handle = async () => {
+      if (done) return; const f = inp.files && inp.files[0]; if (!f) return; done = true;
+      toast('Uploading…');
       try {
-        const url = URL.createObjectURL(f), img = new Image();
-        await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+        let src;
+        try { src = await createImageBitmap(f); } catch (e) {
+          const url = URL.createObjectURL(f), img = new Image();
+          await new Promise((ok, no) => { img.onload = ok; img.onerror = no; img.src = url; });
+          src = img; setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+        const w = src.naturalWidth || src.width, h = src.naturalHeight || src.height;
         const S2 = 320, c = document.createElement('canvas'); c.width = c.height = S2;
-        const m = Math.min(img.naturalWidth, img.naturalHeight), sx = (img.naturalWidth - m) / 2, sy = (img.naturalHeight - m) / 2;
-        c.getContext('2d').drawImage(img, sx, sy, m, m, 0, 0, S2, S2); URL.revokeObjectURL(url);
+        const m = Math.min(w, h);
+        c.getContext('2d').drawImage(src, (w - m) / 2, (h - m) / 2, m, m, 0, 0, S2, S2);
         resolve(c.toDataURL('image/jpeg', 0.85));
       } catch (e) { toast('That picture didn’t open — try another'); resolve(null); }
+      finally { inp.remove(); if (picInput === inp) picInput = null; }
     };
+    inp.addEventListener('change', handle);
+    inp.addEventListener('input', handle);
     inp.click();
   });
 }
