@@ -1,4 +1,4 @@
-/* Dark Matter Sports — NHL + CFL scores, alerts and the playoff pool. */
+/* Dark Matter Sports — NHL scores, alerts, chat and the playoff pool. */
 (() => {
 'use strict';
 
@@ -26,21 +26,18 @@ const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.p
 
 /* ============ team data ============ */
 const NHL_COLORS = { ANA: '#F47A38', BOS: '#FFB81C', BUF: '#2F64C4', CGY: '#D2001C', CAR: '#CE1126', CHI: '#CF0A2C', COL: '#8A2B4F', CBJ: '#2D5BAA', DAL: '#00A651', DET: '#CE1126', EDM: '#FF4C00', FLA: '#C8102E', LAK: '#A2AAAD', MIN: '#2E7D4F', MTL: '#AF1E2D', NSH: '#FFB81C', NJD: '#CE1126', NYI: '#00539B', NYR: '#1E5AD2', OTT: '#DA1A32', PHI: '#F74902', PIT: '#FCB514', SJS: '#00A3AD', SEA: '#68A2B9', STL: '#2C5DB8', TBL: '#2056B5', TOR: '#2A5CC4', UTA: '#6CACE4', VAN: '#1D4FA0', VGK: '#B4975A', WSH: '#D3203A', WPG: '#1F6FC5' };
-const CFL_COLORS = { BC: '#F15A24', CGY: '#D2001C', EDM: '#3E8E41', SSK: '#169E5A', WPG: '#2B5BB5', HAM: '#FFB819', TOR: '#5E8EB5', OTT: '#D21F3C', MTL: '#D70F27' };
 const nhlLogo = (a) => `https://assets.nhle.com/logos/nhl/svg/${a}_dark.svg`;
 const nhlColor = (a) => NHL_COLORS[a] || '#555';
-const CFL = { byId: {}, byAbbr: {} };
-const cflLogo = (a) => (CFL.byAbbr[a] && CFL.byAbbr[a].logo) || '';
-const cflColor = (a) => CFL_COLORS[a] || '#555';
 const NHL = { teams: [], byAbbr: {} }; // filled from standings
 
 /* ============ state ============ */
 const ME = Object.assign({ group: '', nick: '', nhl: [], cfl: [], alerts: { goals: true, start: true, final: true, close: true, pool: true }, deviceId: '', subscribed: false, onboarded: false }, store.get('me', {}));
+ME.cfl = []; // CFL removed
 ME.alerts = Object.assign({ goals: true, start: true, final: true, close: true, pool: true, chat: true }, ME.alerts || {});
 if (!ME.deviceId) ME.deviceId = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const saveMe = () => { store.set('me', ME); queueSubSync(); };
 const S = {
-  tab: 'scores', league: store.get('league', 'nhl'), date: hockeyToday(), cflWeek: null,
+  tab: 'scores', league: 'nhl', date: hockeyToday(),
   standView: store.get('standView', 'div'), page: null, poll: null,
   prevScores: {}, scoreCache: {},
 };
@@ -71,34 +68,6 @@ async function loadNhlTeams() {
 }
 function setNhlTeams(list) { NHL.teams = list.slice().sort((a, b) => a.name.localeCompare(b.name)); NHL.byAbbr = Object.fromEntries(NHL.teams.map((t) => [t.abbr, t])); }
 
-async function loadCflTeams() {
-  if (Object.keys(CFL.byAbbr).length) return;
-  const cached = store.get('cflTeams');
-  if (cached && Date.now() - cached.t < 864e5 * 7) return setCfl(cached.v);
-  const d = await api('/api/cfl/teams', { ttl: 864e5 });
-  const list = (Array.isArray(d) ? d : d.data || []).map((t) => ({ id: t.ID, abbr: t.abbreviation, name: t.name, region: t.region_label, logo: t.logo_svg, zone: t.team_zone }));
-  setCfl(list); store.set('cflTeams', { t: Date.now(), v: list });
-}
-function setCfl(list) {
-  list = list.map((t) => ({ ...t, name: t.name === 'REDBLACKS' ? 'Redblacks' : t.name }));
-  CFL.list = list.slice().sort((a, b) => a.region.localeCompare(b.region));
-  for (const t of list) { const full = { ...t, full: titleCase(t.region) + ' ' + t.name }; CFL.byId[t.id] = full; CFL.byAbbr[t.abbr] = full; }
-}
-const titleCase = (s) => String(s || '').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
-
-let cflSeasonsP = null;
-function cflSeasons() {
-  if (!cflSeasonsP) cflSeasonsP = api('/api/cfl/seasons?limit=20&page=1', { ttl: 36e5 }).then((d) => { const arr = Array.isArray(d) ? d : d.data || []; return Object.fromEntries(arr.map((s) => [s.year, s.ID])); }).catch((e) => { cflSeasonsP = null; throw e; });
-  return cflSeasonsP;
-}
-const cflSeasonYear = () => { const n = new Date(); return n.getMonth() < 4 ? n.getFullYear() - 1 : n.getFullYear(); };
-async function cflFixtures(year) {
-  const ids = await cflSeasons();
-  if (!ids[year]) return [];
-  const d = await api(`/api/cfl/seasons/${ids[year]}/fixtures?limit=200&page=1`, { ttl: 6e4 });
-  return (Array.isArray(d) ? d : d.data || []);
-}
-
 /* ============ status text ============ */
 const LIVE = new Set(['LIVE', 'CRIT']);
 const DONE = new Set(['OFF', 'FINAL']);
@@ -119,10 +88,6 @@ function nhlStatus(g) {
   if (g.gameScheduleState === 'PPD') return { text: 'Postponed' };
   return { pre: true, text: timeStr(g.startTimeUTC) };
 }
-const cflLive = (f) => f.game_status && !/finish|final|sched|pre|cancel|postpon/i.test(f.game_status) && Date.parse(f.start_at) < Date.now();
-const cflDone = (f) => /finish|final/i.test(f.game_status || '');
-const CFL_SUB = { championship: 'Grey Cup', western_final: 'West Final', eastern_final: 'East Final', western_semi_final: 'West Semi', eastern_semi_final: 'East Semi', western_semifinal: 'West Semi', eastern_semifinal: 'East Semi' };
-
 /* ============ toast & sheet ============ */
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); }
@@ -176,11 +141,11 @@ function render() {
 /* ============ SCORES ============ */
 function renderScores(v) {
   v.innerHTML = `<div class="wrap">
-    <div class="head"><div><div class="sub">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}</div><h1>Scores</h1></div>${segHTML('league', [['nhl', 'NHL'], ['cfl', 'CFL']], S.league)}</div>
+    <div class="head"><div><div class="sub">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).toUpperCase()}</div><h1>Scores</h1></div></div>
     <div id="heroes" class="heroes"></div>
     <div id="sc-body"></div></div>`;
   placeSegs(v);
-  if (S.league === 'nhl') { renderDates(); loadNhlDay(true); } else loadCfl(true);
+  renderDates(); loadNhlDay(true);
   renderHeroes();
 }
 
@@ -282,7 +247,6 @@ async function teamSchedule(abbr) {
 }
 async function renderHeroes() {
   const box = $('#heroes'); if (!box) return;
-  if (S.league === 'cfl') return renderCflHeroes(box);
   if (!ME.nhl.length) { box.innerHTML = ''; box.style.display = 'none'; return; }
   box.style.display = '';
   const today = S.scoreCache[hockeyToday()];
@@ -315,83 +279,6 @@ function heroCard(abbr, g, last) {
   </div>`;
 }
 
-/* --- CFL --- */
-async function loadCfl(first) {
-  const body = $('#sc-body'); if (!body) return;
-  if (first) body.innerHTML = '<div class="games">' + '<div class="skel"></div>'.repeat(4) + '</div>';
-  try {
-    await loadCflTeams();
-    const year = cflSeasonYear();
-    const [fx, next] = await Promise.all([cflFixtures(year), cflFixtures(year + 1).catch(() => [])]);
-    S.cfl = { year, fx, next };
-    if (S.tab === 'scores' && S.league === 'cfl') { drawCfl(); renderHeroes(); }
-  } catch (e) { body.innerHTML = `<div class="empty"><div class="big">🏈</div>Couldn't reach the CFL feed.<br><small>${esc(e.message)}</small></div>`; }
-}
-function cflSeasonOver(fx) { const gc = fx.find((f) => f.fixture_type === 'championship' || f.fixture_subtype === 'championship'); return gc && cflDone(gc) ? gc : null; }
-function cflCard(f) {
-  const a = CFL.byId[f.away_team_id] || {}, h = CFL.byId[f.home_team_id] || {};
-  const done = cflDone(f), live = cflLive(f), pre = !done && !live;
-  const fav = ME.cfl.find((t) => t === a.abbr || t === h.abbr);
-  const aw = done && f.away_team_score < f.home_team_score, hw = done && f.home_team_score < f.away_team_score;
-  const sub = CFL_SUB[f.fixture_subtype] || '';
-  return `<div class="game ${fav ? 'fav' : ''}" style="--c:${cflColor(fav || '')}" data-game="cfl/${f.ID}">
-    <div class="rows">
-      <div class="trow ${aw ? 'lose' : ''}"><img src="${cflLogo(a.abbr)}" alt=""><span class="nm">${esc(a.name || '?')}</span>${pre ? '' : `<span class="s">${f.away_team_score ?? 0}</span>`}</div>
-      <div class="trow ${hw ? 'lose' : ''}"><img src="${cflLogo(h.abbr)}" alt=""><span class="nm">${esc(h.name || '?')}</span>${pre ? '' : `<span class="s">${f.home_team_score ?? 0}</span>`}</div>
-    </div>
-    <div class="meta">${live ? `<span class="live"><span class="livedot"></span>LIVE</span><b>${esc(f.game_clock || '')}</b>` : pre ? `<b>${timeStr(f.start_at)}</b>${dayStr(f.start_at)}` : `<b>Final</b>${dayStr(f.start_at, { month: 'short', day: 'numeric' })}`}${sub ? `<div style="color:var(--gold);font-weight:700;margin-top:2px">${sub}</div>` : ''}</div>
-  </div>`;
-}
-function drawCfl() {
-  const body = $('#sc-body'); const { fx, next, year } = S.cfl;
-  const weeks = [...new Set(fx.map((f) => f.week))].sort((a, b) => b - a);
-  if (S.cflWeek == null || !weeks.includes(S.cflWeek)) {
-    const live = fx.find(cflLive);
-    const upcoming = fx.filter((f) => !cflDone(f)).sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at))[0];
-    S.cflWeek = live ? live.week : upcoming ? upcoming.week : weeks[0];
-  }
-  const gc = cflSeasonOver(fx);
-  let banner = '';
-  if (gc) {
-    const w = gc.home_team_score > gc.away_team_score ? CFL.byId[gc.home_team_id] : CFL.byId[gc.away_team_id];
-    const l = w === CFL.byId[gc.home_team_id] ? CFL.byId[gc.away_team_id] : CFL.byId[gc.home_team_id];
-    const opener = (next || []).filter((f) => f.fixture_type !== 'pre' && f.game_type_id !== 1 && Date.parse(f.start_at) > Date.now()).sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at))[0];
-    banner = `<div class="banner"><div class="k">${year} GREY CUP CHAMPIONS</div><h3>🏆 ${esc(w && w.full)}</h3><p>Beat the ${esc(l && l.full)} ${Math.max(gc.home_team_score, gc.away_team_score)}–${Math.min(gc.home_team_score, gc.away_team_score)}. The CFL is in its off-season.</p>${opener ? `<div class="cd" data-cd="${opener.start_at}"></div><p style="margin-top:8px">until the ${year + 1} season kicks off · ${dayStr(opener.start_at, { month: 'long', day: 'numeric' })}</p>` : `<p style="margin-top:8px">The ${year + 1} schedule isn't out yet.</p>`}</div>`;
-  }
-  const chips = `<div class="rounds" id="cflweeks">${weeks.map((w) => { const sub = fx.find((f) => f.week === w && CFL_SUB[f.fixture_subtype]); return `<button data-week="${w}" class="${w === S.cflWeek ? 'on' : ''}">${sub ? CFL_SUB[sub.fixture_subtype] : 'Week ' + w}</button>`; }).join('')}</div>`;
-  const list = fx.filter((f) => f.week === S.cflWeek).sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at));
-  body.innerHTML = banner + chips + `<div class="games">${list.map(cflCard).join('') || '<div class="empty">No games this week.</div>'}</div>`;
-  tickCountdowns();
-  const on = $('#cflweeks button.on'); if (on) on.scrollIntoView({ inline: 'center', block: 'nearest' });
-}
-function tickCountdowns() {
-  $$('[data-cd]').forEach((el) => {
-    let s = Math.max(0, Math.floor((Date.parse(el.dataset.cd) - Date.now()) / 1000));
-    const d = Math.floor(s / 86400); s %= 86400; const h = Math.floor(s / 3600); s %= 3600; const m = Math.floor(s / 60); s %= 60;
-    el.innerHTML = [[d, 'DAYS'], [h, 'HRS'], [m, 'MIN'], [s, 'SEC']].map(([n, l]) => `<div><b>${l === 'DAYS' ? n : pad(n)}</b><small>${l}</small></div>`).join('');
-  });
-}
-async function renderCflHeroes(box) {
-  if (!ME.cfl.length || !S.cfl) { box.innerHTML = ''; box.style.display = 'none'; return; }
-  box.style.display = '';
-  const { fx, next } = S.cfl, all = fx.concat(next || []);
-  box.innerHTML = ME.cfl.map((abbr) => {
-    const t = CFL.byAbbr[abbr]; if (!t) return '';
-    const mine = all.filter((f) => f.home_team_id === t.id || f.away_team_id === t.id).sort((a, b) => Date.parse(a.start_at) - Date.parse(b.start_at));
-    const live = mine.find(cflLive), last = mine.filter(cflDone).pop(), nxt = mine.find((f) => !cflDone(f) && Date.parse(f.start_at) > Date.now());
-    const g = live || last || nxt; if (!g) return '';
-    const a = CFL.byId[g.away_team_id], h = CFL.byId[g.home_team_id], done = cflDone(g);
-    const st = live ? `<span class="livedot"></span>${esc(g.game_clock || 'Live')}` : done ? 'Final' + (CFL_SUB[g.fixture_subtype] ? ' · ' + CFL_SUB[g.fixture_subtype] : '') : timeStr(g.start_at);
-    const rec = (() => { const reg = fx.filter((f) => cflDone(f) && f.fixture_type === 'regular' && (f.home_team_id === t.id || f.away_team_id === t.id)); let w = 0, l = 0; for (const f of reg) { const us = f.home_team_id === t.id ? f.home_team_score : f.away_team_score, th = f.home_team_id === t.id ? f.away_team_score : f.home_team_score; us > th ? w++ : l++; } return reg.length ? `${S.cfl.year}: ${w}–${l}` : ''; })();
-    return `<div class="hero" style="--c:${cflColor(abbr)};--logo:url('${t.logo}')" data-game="cfl/${g.ID}">
-      <div class="tag"><img class="lg" src="${t.logo}" alt="">${esc(t.name)} · ${live ? 'Live' : done ? 'Last game' : 'Next game'}</div>
-      <div class="mu"><div class="side"><img src="${a.logo}" alt="">${a.abbr}</div>
-      <div class="mid">${done || live ? `<div class="sc">${g.away_team_score ?? 0}<span class="dash">–</span>${g.home_team_score ?? 0}</div>` : `<div class="sc" style="font-size:26px">${timeStr(g.start_at)}</div>`}<div class="st">${done || live ? st : dayStr(g.start_at)}</div></div>
-      <div class="side"><img src="${h.logo}" alt="">${h.abbr}</div></div>
-      <div class="foot"><span>${esc(dayStr(g.start_at, { month: 'long', day: 'numeric', year: 'numeric' }))}</span><span>${esc(rec)}</span></div></div>`;
-  }).join('');
-}
-
 /* ============ GAME CENTRE ============ */
 let pageEl = null;
 function closePage() {
@@ -420,7 +307,6 @@ function bindEdgeSwipe(p) {
 
 async function openGame(league, id) {
   S.page = { league, id, tab: (S.page && S.page.id === id && S.page.tab) || 'summary' };
-  if (league === 'cfl') return openCflGame(id);
   const p = pushPage(`<div class="nav">${backBtn}<span class="t">Game Centre</span><button class="back" data-gchat="${id}" style="font-size:15px;white-space:nowrap">💬 Chat</button></div><div id="gc"><div class="wrap"><div class="skel" style="height:220px;border-radius:26px"></div></div></div>`);
   p.scrollTop = 0;
   await loadGame(true);
@@ -556,36 +442,14 @@ function playersTab(box, g) {
     </tbody></table></div>`;
 }
 
-async function openCflGame(id) {
-  const p = pushPage(`<div class="nav">${backBtn}<span class="t">Game</span><span style="width:60px"></span></div><div id="gc"><div class="wrap"><div class="skel" style="height:220px;border-radius:26px"></div></div></div>`);
-  try {
-    await loadCflTeams();
-    if (!S.cfl) { const year = cflSeasonYear(); S.cfl = { year, fx: await cflFixtures(year), next: [] }; }
-    const f = S.cfl.fx.concat(S.cfl.next || []).find((x) => String(x.ID) === String(id)) || await api(`/api/cfl/fixtures/${id}`);
-    const a = CFL.byId[f.away_team_id], h = CFL.byId[f.home_team_id], done = cflDone(f), live = cflLive(f);
-    $('#gc', p).innerHTML = `<div class="board" style="--ca:${cflColor(a.abbr)};--ch:${cflColor(h.abbr)}"><div class="mu">
-      <div class="tm"><img src="${a.logo}" alt=""><b>${esc(a.name)}</b><small>${esc(titleCase(a.region))}</small></div>
-      <div>${done || live ? `<div class="sc">${f.away_team_score ?? 0}<i>–</i>${f.home_team_score ?? 0}</div>` : `<div class="sc" style="font-size:30px">${timeStr(f.start_at)}</div>`}</div>
-      <div class="tm"><img src="${h.logo}" alt=""><b>${esc(h.name)}</b><small>${esc(titleCase(h.region))}</small></div></div>
-      <div class="st ${live ? 'live' : ''}">${live ? '<span class="livedot"></span>' + esc(f.game_clock || 'Live') : done ? 'Final' : esc(dayStr(f.start_at, { weekday: 'long', month: 'long', day: 'numeric' }))}</div></div>
-      <div class="panel"><h4>Game info</h4><div class="list" style="background:none;box-shadow:none">
-        <div class="li" style="padding-left:0"><span class="grow">${CFL_SUB[f.fixture_subtype] ? 'Game' : 'Week'}</span><b>${CFL_SUB[f.fixture_subtype] || f.week}</b></div>
-        <div class="li" style="padding-left:0"><span class="grow">Kickoff</span><b>${esc(dayStr(f.start_at, { month: 'short', day: 'numeric', year: 'numeric' }))} · ${esc(timeStr(f.start_at))}</b></div>
-        ${(f.broadcasting_options || []).length ? `<div class="li" style="padding-left:0"><span class="grow">Watch</span><b>${esc(f.broadcasting_options.join(' · '))}</b></div>` : ''}
-      </div></div>
-      <div class="empty" style="padding-top:10px;font-size:13px">Detailed CFL play-by-play arrives with the ${S.cfl.year + 1} season.</div>`;
-  } catch (e) { $('#gc', p).innerHTML = `<div class="empty">Couldn't load this game.<br><small>${esc(e.message)}</small></div>`; }
-}
-
 /* ============ STANDINGS ============ */
 async function renderStandings(v) {
-  v.innerHTML = `<div class="wrap"><div class="head"><div><div class="sub">${S.league === 'nhl' ? 'NHL 2026–27' : 'CFL ' + cflSeasonYear()}</div><h1>Standings</h1></div>${segHTML('league', [['nhl', 'NHL'], ['cfl', 'CFL']], S.league)}</div>
-    ${S.league === 'nhl' ? `<div style="margin-bottom:12px">${segHTML('stand', [['div', 'Division'], ['wc', 'Wild Card'], ['league', 'League']], S.standView, true)}</div>` : ''}
+  v.innerHTML = `<div class="wrap"><div class="head"><div><div class="sub">NHL 2026–27</div><h1>Standings</h1></div></div>
+    <div style="margin-bottom:12px">${segHTML('stand', [['div', 'Division'], ['wc', 'Wild Card'], ['league', 'League']], S.standView, true)}</div>
     <div id="st-body"><div class="skel" style="height:400px"></div></div></div>`;
   placeSegs(v);
   try {
-    if (S.league === 'nhl') { await loadNhlTeams(); drawNhlStandings(); }
-    else await drawCflStandings();
+    await loadNhlTeams(); drawNhlStandings();
   } catch (e) { $('#st-body').innerHTML = `<div class="empty">Couldn't load standings.<br><small>${esc(e.message)}</small></div>`; }
 }
 function nhlRow(t, i, cut) {
@@ -616,15 +480,6 @@ function drawNhlStandings() {
   }
   box.innerHTML = html;
 }
-async function drawCflStandings() {
-  await loadCflTeams();
-  const d = await api(`/api/cfl/standings/${cflSeasonYear()}`, { ttl: 3e5 });
-  const div = ((d.data || d).divisions) || {};
-  const head = `<thead><tr><th>Team</th><th>GP</th><th>W</th><th>L</th><th>PTS</th><th>PF</th><th>PA</th></tr></thead>`;
-  const tbl = (name, rows) => `<div class="panel" style="overflow-x:auto;padding:4px 10px"><table class="t">${head.replace('Team', name)}<tbody>${rows.map((t, i) => { const tm = CFL.byAbbr[t.abbreviation] || {}; return `<tr class="${ME.cfl.includes(t.abbreviation) ? 'fav' : ''} ${i === 3 ? 'cut' : ''}"><td class="nm"><div class="tm2"><span class="rk">${t.place}</span><img src="${tm.logo || ''}" alt=""><span>${esc(tm.name || t.abbreviation)}</span>${t.flags ? `<span class="flag">${esc(t.flags)}</span>` : ''}</div></td><td>${t.games_played}</td><td>${t.wins}</td><td>${t.losses}</td><td><b>${t.points}</b></td><td>${t.points_for}</td><td>${t.points_against}</td></tr>`; }).join('')}</tbody></table></div>`;
-  $('#st-body').innerHTML = (div.west ? tbl('West', div.west.standings) : '') + (div.east ? tbl('East', div.east.standings) : '') + `<div class="empty" style="padding:6px 10px 20px;font-size:12px;text-align:left">y clinched first · x clinched playoffs · c crossover</div>`;
-}
-
 /* ============ POOL ============ */
 const poolMe = () => (S.pool && S.pool.me != null ? S.pool.me : null);
 const poolPin = (id) => store.get('pool.' + id + '.pin', null) || store.get('adminKey', null);
@@ -1111,22 +966,21 @@ function burstEmoji(e) {
 
 /* ============ YOU ============ */
 function teamGrid(kind, sel) {
-  const teams = kind === 'nhl' ? NHL.teams : (CFL.list || []);
+  const teams = NHL.teams;
   if (!teams.length) return '<div class="skel" style="height:200px"></div>';
-  return `<div class="tgrid" data-grid="${kind}">${teams.map((t) => { const ab = t.abbr, on = sel.includes(ab); return `<button class="tpick ${on ? 'on' : ''}" style="--c:${kind === 'nhl' ? nhlColor(ab) : cflColor(ab)}" data-team="${kind}:${ab}"><img src="${kind === 'nhl' ? nhlLogo(ab) : t.logo}" alt="">${kind === 'nhl' ? esc(t.common) : esc(t.name)}</button>`; }).join('')}</div>`;
+  return `<div class="tgrid" data-grid="${kind}">${teams.map((t) => { const ab = t.abbr, on = sel.includes(ab); return `<button class="tpick ${on ? 'on' : ''}" style="--c:${nhlColor(ab)}" data-team="${kind}:${ab}"><img src="${nhlLogo(ab)}" alt="">${esc(t.common)}</button>`; }).join('')}</div>`;
 }
 async function renderYou(v) {
   v.innerHTML = `<div class="wrap"><div class="head"><div><div class="sub">SETTINGS</div><h1>You</h1></div></div>
     <div class="lbl">Nickname</div><input class="field" id="nick" value="${esc(ME.nick)}" placeholder="What the guys call you" maxlength="20">
     <div class="lbl">Alerts</div><div id="alerts"></div>
     <div class="lbl">My NHL teams</div><div id="g-nhl"></div>
-    <div class="lbl">My CFL teams</div><div id="g-cfl"></div>
     <div class="lbl">About</div><div class="list"><div class="li"><span class="grow">Group code<small>Shared with the group so strangers can't use the app</small></span><span style="color:var(--dim)">${esc(ME.group ? '•••••' : 'not set')}</span></div><div class="li" data-replay-ob style="cursor:pointer"><span class="grow">Run setup again</span></div></div>
-    <div class="empty" style="font-size:12px">Dark Matter Sports · data from the NHL and CFL public feeds</div></div>`;
+    <div class="empty" style="font-size:12px">Dark Matter Sports · data from the NHL's public feed</div></div>`;
   drawAlerts();
-  try { await Promise.all([loadNhlTeams(), loadCflTeams()]); } catch (e) {}
+  try { await loadNhlTeams(); } catch (e) {}
   if (S.tab !== 'you') return;
-  $('#g-nhl').innerHTML = teamGrid('nhl', ME.nhl); $('#g-cfl').innerHTML = teamGrid('cfl', ME.cfl);
+  $('#g-nhl').innerHTML = teamGrid('nhl', ME.nhl);
 }
 function drawAlerts() {
   const box = $('#alerts'); if (!box) return;
@@ -1135,7 +989,7 @@ function drawAlerts() {
   let top;
   if (needsInstall) top = `<div class="li"><span style="font-size:22px">📲</span><span class="grow"><b>Add to Home Screen first</b><small>iPhone only allows alerts for web apps on the Home Screen. Tap Share → “Add to Home Screen”, then open it from there.</small></span></div>`;
   else if (!supported) top = `<div class="li"><span class="grow">This browser can't receive alerts.</span></div>`;
-  else if (ME.subscribed && Notification.permission === 'granted') top = `<div class="li"><span style="font-size:22px">🔔</span><span class="grow"><b>Alerts are on</b><small>For ${[...ME.nhl, ...ME.cfl].join(', ') || 'no teams yet — pick some below'}</small></span><button class="btn ghost" style="height:34px;padding:0 12px;font-size:13px" data-test-push>Test</button></div>`;
+  else if (ME.subscribed && Notification.permission === 'granted') top = `<div class="li"><span style="font-size:22px">🔔</span><span class="grow"><b>Alerts are on</b><small>For ${ME.nhl.join(', ') || 'no teams yet — pick some below'}</small></span><button class="btn ghost" style="height:34px;padding:0 12px;font-size:13px" data-test-push>Test</button></div>`;
   else top = `<div class="li"><span style="font-size:22px">🔕</span><span class="grow"><b>Alerts are off</b><small>${Notification.permission === 'denied' ? 'Notifications are blocked in Settings for this app.' : 'Goals, puck drop, finals, close games.'}</small></span><button class="btn" style="height:36px;padding:0 14px;font-size:14px" data-enable-push>Turn on</button></div>`;
   const tog = (k, label, sub) => `<div class="li"><span class="grow">${label}<small>${sub}</small></span><button class="switch ${ME.alerts[k] ? 'on' : ''}" data-pref="${k}" role="switch" aria-checked="${!!ME.alerts[k]}"></button></div>`;
   box.innerHTML = `<div class="list">${top}${tog('goals', 'Goals', 'Scorer, assists and the new score')}${tog('start', 'Puck drop', 'When your team’s game starts')}${tog('close', 'Close & late', 'Tied or one-goal game, under 5 min left')}${tog('final', 'Final score', 'Win or loss, as soon as it ends')}${tog('pool', 'Pool results', 'When your pool teams win or lose a series')}${tog('chat', 'Chat messages', 'When the guys post in the chat')}</div>`;
@@ -1168,21 +1022,19 @@ function queueSubSync() {
 /* ============ onboarding ============ */
 function onboarding(step = 0) {
   let ob = $('.ob'); if (!ob) { ob = document.createElement('div'); ob.className = 'ob'; document.body.appendChild(ob); }
-  const dots = `<div class="dots">${[0, 1, 2, 3, 4].map((i) => `<i class="${i === step ? 'on' : ''}"></i>`).join('')}</div>`;
+  const dots = `<div class="dots">${[0, 1, 2, 3].map((i) => `<i class="${i === step ? 'on' : ''}"></i>`).join('')}</div>`;
   const icon = `<img class="logo" src="/icons/icon-512.png" alt="">`;
   const steps = [
-    () => `${icon}<h1>Hey${ME.nick ? ' ' + esc(ME.nick) : ''} 👋</h1><p>NHL and CFL scores, alerts for your teams, and the playoff pool, all in one fast app. Enter the group code to get in.</p><input class="field" id="obCode" autocapitalize="off" autocomplete="off" placeholder="Group code" value="${esc(ME.group)}"><div class="foot">${dots}<button class="btn block" id="obNext">Continue</button></div>`,
+    () => `${icon}<h1>Hey${ME.nick ? ' ' + esc(ME.nick) : ''} 👋</h1><p>NHL scores, alerts for your teams, group chat and the playoff pool, all in one fast app. Enter the group code to get in.</p><input class="field" id="obCode" autocapitalize="off" autocomplete="off" placeholder="Group code" value="${esc(ME.group)}"><div class="foot">${dots}<button class="btn block" id="obNext">Continue</button></div>`,
     () => `<h1>What should we call you?</h1><p>Used in the pool and so your friends know who's who.</p><input class="field" id="obNick" placeholder="Nickname" maxlength="20" value="${esc(ME.nick)}"><div class="foot">${dots}<button class="btn block" id="obNext">Continue</button></div>`,
     () => `<h1>Your NHL teams</h1><p>Pick as many as you like. They go to the top and get alerts.</p><div id="obGrid">${teamGrid('nhl', ME.nhl)}</div><div class="foot">${dots}<button class="btn block" id="obNext">${ME.nhl.length ? 'Continue' : 'Skip'}</button></div>`,
-    () => `<h1>Your CFL teams</h1><p>Same deal for football.</p><div id="obGrid">${teamGrid('cfl', ME.cfl)}</div><div class="foot">${dots}<button class="btn block" id="obNext">${ME.cfl.length ? 'Continue' : 'Skip'}</button></div>`,
     () => `<h1>Never miss a goal</h1><p>${isIOS() && !standalone() ? 'To get alerts on iPhone, add this app to your Home Screen first: tap <b>Share</b> → <b>Add to Home Screen</b>, then open it from there and turn alerts on in the <b>You</b> tab.' : 'Get a buzz for goals, puck drop, close games and finals for your teams.'}</p><div class="foot">${dots}${!(isIOS() && !standalone()) && 'PushManager' in window ? '<button class="btn block" id="obPush" style="margin-bottom:10px">🔔 Turn on alerts</button>' : ''}<button class="btn block ${'PushManager' in window && !(isIOS() && !standalone()) ? 'ghost' : ''}" id="obNext">Let's go</button></div>`,
   ];
   ob.innerHTML = `<div class="wrap step">${steps[step]()}</div>`;
   const next = $('#obNext', ob);
   const f = $('input', ob); if (f && !isMobile()) setTimeout(() => f.focus(), 300);
   $$('input', ob).forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') next.click(); }));
-  if (step >= 2 && !NHL.teams.length) Promise.all([loadNhlTeams(), loadCflTeams()]).then(() => onboarding(step)).catch(() => {});
-  if (step === 3 && !CFL.list) loadCflTeams().then(() => onboarding(step)).catch(() => {});
+  if (step >= 2 && !NHL.teams.length) loadNhlTeams().then(() => onboarding(step)).catch(() => {});
   const pb = $('#obPush', ob); if (pb) pb.onclick = async () => { await enablePush(); pb.textContent = ME.subscribed ? '✓ Alerts on' : '🔔 Turn on alerts'; };
   next.onclick = async () => {
     if (step === 0) {
@@ -1192,7 +1044,7 @@ function onboarding(step = 0) {
       store.set('me', ME);
     }
     if (step === 1) { ME.nick = $('#obNick', ob).value.trim(); store.set('me', ME); }
-    if (step === 4) { ME.onboarded = true; saveMe(); ob.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(1.04)' }], { duration: 380, easing: 'ease-in' }).onfinish = () => ob.remove(); route(); return; }
+    if (step === 3) { ME.onboarded = true; saveMe(); ob.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(1.04)' }], { duration: 380, easing: 'ease-in' }).onfinish = () => ob.remove(); route(); return; }
     onboarding(step + 1);
   };
 }
@@ -1216,8 +1068,7 @@ document.addEventListener('click', (e) => {
   if (seg) {
     const id = seg.closest('.seg').dataset.seg, v = seg.dataset.v;
     $$('button', seg.parentNode).forEach((b) => b.classList.toggle('on', b === seg)); placeSegs(seg.parentNode.parentNode); buzz(5);
-    if (id === 'league') { S.league = v; store.set('league', v); setTimeout(render, 120); }
-    else if (id === 'stand') { S.standView = v; store.set('standView', v); drawNhlStandings(); }
+    if (id === 'stand') { S.standView = v; store.set('standView', v); drawNhlStandings(); }
     else if (id === 'gctab') { S.page.tab = v; drawGame(); loadGame(); }
     else if (id === 'icev') { S.iceView = v; drawGame(); }
     else if (id === 'feedv') { S.feedView = v; drawGame(); }
@@ -1228,7 +1079,6 @@ document.addEventListener('click', (e) => {
   }
   const d = t.closest('[data-date]'); if (d) { const k = d.dataset.date; return setDate(k, k > S.date ? 1 : -1); }
   const rm = t.closest('[data-room]'); if (rm) { buzz(5); return openRoom(rm.dataset.room); }
-  const wk = t.closest('[data-week]'); if (wk) { S.cflWeek = +wk.dataset.week; buzz(5); return drawCfl(); }
   const gm = t.closest('[data-game]'); if (gm) { S.cameFromApp = true; buzz(6); return go('game/' + gm.dataset.game); }
   const tm = t.closest('[data-team]'); if (tm) { const [k, ab] = tm.dataset.team.split(':'); return toggleTeam(k, ab, tm); }
   const pref = t.closest('[data-pref]'); if (pref) { const k = pref.dataset.pref; ME.alerts[k] = !ME.alerts[k]; pref.classList.toggle('on', ME.alerts[k]); buzz(5); saveMe(); return; }
@@ -1278,8 +1128,7 @@ document.addEventListener('input', (e) => { if (e.target.id === 'nick') { ME.nic
   let x0 = null, y0 = 0, locked = false, acc = 0, wt = null, wlock = false;
   const can = (e) => S.tab === 'scores' && !pageEl && e.target.closest('#sc-body');
   const step = (dir) => {
-    if (S.league === 'nhl') { const k = dkey(addDays(fromKey(S.date), dir)); setDate(k, dir); }
-    else if (S.cfl) { const weeks = [...new Set(S.cfl.fx.map((f) => f.week))].sort((a, b) => a - b); const i = weeks.indexOf(S.cflWeek) + dir; if (weeks[i] != null) { S.cflWeek = weeks[i]; drawCfl(); } }
+    const k = dkey(addDays(fromKey(S.date), dir)); setDate(k, dir);
   };
   document.addEventListener('touchstart', (e) => { if (!can(e)) return; x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; locked = false; }, { passive: true });
   document.addEventListener('touchmove', (e) => { if (x0 == null) return; const dx = e.touches[0].clientX - x0, dy = e.touches[0].clientY - y0; if (!locked && Math.abs(dy) > 14) { x0 = null; return; } if (Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) * 1.5) locked = true; }, { passive: true });
@@ -1310,7 +1159,6 @@ setInterval(() => {
   }
 }, 10000);
 setInterval(() => { if (S.tab === 'scores' && !pageEl && S.league === 'nhl') loadNhlDay(); }, 90000);
-setInterval(tickCountdowns, 1000);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { if (S.tab === 'scores' && S.league === 'nhl') { const t = hockeyToday(); if (S.date !== t && !S.userPickedDate) S.date = t; render(); } if (pageEl && S.page && S.page.league === 'nhl') loadGame(); if (S.tab === 'chat' && CHAT.ready) openRoom(CHAT.room); } });
 addEventListener('hashchange', route);
 addEventListener('resize', () => placeSegs());
