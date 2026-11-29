@@ -78,8 +78,9 @@ async function loadCflTeams() {
   setCfl(list); store.set('cflTeams', { t: Date.now(), v: list });
 }
 function setCfl(list) {
+  list = list.map((t) => ({ ...t, name: t.name === 'REDBLACKS' ? 'Redblacks' : t.name }));
   CFL.list = list.slice().sort((a, b) => a.region.localeCompare(b.region));
-  for (const t of list) { const full = { ...t, full: titleCase(t.region) + ' ' + t.name.replace(/^REDBLACKS$/, 'Redblacks') }; CFL.byId[t.id] = full; CFL.byAbbr[t.abbr] = full; }
+  for (const t of list) { const full = { ...t, full: titleCase(t.region) + ' ' + t.name }; CFL.byId[t.id] = full; CFL.byAbbr[t.abbr] = full; }
 }
 const titleCase = (s) => String(s || '').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
 
@@ -139,6 +140,7 @@ function placeSegs(root = document) {
 
 /* ============ router ============ */
 function route() {
+  closeSheet();
   const h = location.hash.slice(1);
   const [a, b, c] = h.split('/');
   if (a === 'game' && b && c) return openGame(b, c);
@@ -510,9 +512,10 @@ function shotMap(g, pbp) {
   </svg>`;
   const maxT = Math.max(3600, ...timeline.a.map((p) => p[0]), ...timeline.h.map((p) => p[0])), maxN = Math.max(5, na, nh);
   const pl = (arr, c) => `<polyline fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" points="${arr.concat([[Math.min(maxT, arr[arr.length - 1][0] + 1), arr[arr.length - 1][1]]]).map(([t, n]) => `${(t / maxT) * 300},${100 - (n / maxN) * 94}`).join(' ')}"/>`;
-  const chart = `<svg viewBox="0 0 300 108" style="width:100%;display:block">${[1, 2].map((i) => `<line x1="${(i * 1200 / maxT) * 300}" x2="${(i * 1200 / maxT) * 300}" y1="0" y2="100" stroke="rgba(255,255,255,.1)" stroke-dasharray="2 3"/>`).join('')}<line x1="0" x2="300" y1="100" y2="100" stroke="rgba(255,255,255,.15)"/>${pl(timeline.a, ca)}${pl(timeline.h, ch)}</svg>`;
+  const lbl = [600, 1800, 3000].map((t, i) => `<text x="${(t / maxT) * 300}" y="114" font-size="8" fill="rgba(255,255,255,.45)" text-anchor="middle" font-weight="600">${['1st', '2nd', '3rd'][i]}</text>`).join('') + (maxT > 3600 ? `<text x="${((3600 + maxT) / 2 / maxT) * 300}" y="114" font-size="8" fill="rgba(255,255,255,.45)" text-anchor="middle" font-weight="600">OT</text>` : '');
+  const chart = `<svg viewBox="0 0 300 118" style="width:100%;display:block">${lbl}${[1, 2, 3].filter((i) => i * 1200 < maxT).map((i) => `<line x1="${(i * 1200 / maxT) * 300}" x2="${(i * 1200 / maxT) * 300}" y1="0" y2="100" stroke="rgba(255,255,255,.1)" stroke-dasharray="2 3"/>`).join('')}<line x1="0" x2="300" y1="100" y2="100" stroke="rgba(255,255,255,.15)"/>${pl(timeline.a, ca)}${pl(timeline.h, ch)}</svg>`;
   return `<div class="panel">${rink}<div class="legend"><span><i style="background:${ca}"></i>${g.awayTeam.abbrev} attacks ←</span><span>${g.homeTeam.abbrev} attacks →<i style="background:${ch}"></i></span><span>⊕ goal · faded = missed</span></div></div>
-    <div class="panel"><h4>Shot momentum</h4>${chart}<div class="legend"><span>1st</span><span>2nd</span><span>3rd</span></div></div>`;
+    <div class="panel"><h4>Shot momentum</h4>${chart}<div class="legend" style="padding-top:8px"><span><i style="background:${ca}"></i>${g.awayTeam.abbrev} ${na}</span><span><i style="background:${ch}"></i>${g.homeTeam.abbrev} ${nh}</span></div></div>`;
 }
 function playersTab(box) {
   if (!box) { if (S.page && !S.page.box) loadGame(); return '<div class="wrap"><div class="skel" style="height:300px"></div></div>'; }
@@ -644,7 +647,7 @@ function newPoolSheet(season, demo) {
         store.set('pool.' + p.id + '.pin', pin);
         const meIdx = p.members.findIndex((m) => m.toLowerCase() === (ME.nick || '').toLowerCase());
         if (meIdx >= 0) store.set('pool.' + p.id + '.me', meIdx);
-        closeSheet(); go('pool/' + p.id); toast('Pool created');
+        closeSheet(); S.reveal = null; S.poolView = null; S.bRound = null; go('pool/' + p.id); toast('Pool created');
       } catch (err) { toast(err.message); btn.disabled = false; }
     };
   });
@@ -860,7 +863,7 @@ function onboarding(step = 0) {
     () => `<h1>What should we call you?</h1><p>Used in the pool and so your friends know who's who.</p><input class="field" id="obNick" placeholder="Nickname" maxlength="20" value="${esc(ME.nick)}"><div class="foot">${dots}<button class="btn block" id="obNext">Continue</button></div>`,
     () => `<h1>Your NHL teams</h1><p>Pick as many as you like. They go to the top and get alerts.</p><div id="obGrid">${teamGrid('nhl', ME.nhl)}</div><div class="foot">${dots}<button class="btn block" id="obNext">${ME.nhl.length ? 'Continue' : 'Skip'}</button></div>`,
     () => `<h1>Your CFL teams</h1><p>Same deal for football.</p><div id="obGrid">${teamGrid('cfl', ME.cfl)}</div><div class="foot">${dots}<button class="btn block" id="obNext">${ME.cfl.length ? 'Continue' : 'Skip'}</button></div>`,
-    () => `<h1>Never miss a goal</h1><p>${isIOS() && !standalone() ? 'To get alerts on iPhone, add this app to your Home Screen first: tap <b>Share</b> → <b>Add to Home Screen</b>, then open it from there and turn alerts on in the <b>You</b> tab.' : 'Get a buzz for goals, puck drop, close games and finals for your teams.'}</p>${!(isIOS() && !standalone()) && 'PushManager' in window ? '<button class="btn block" id="obPush" style="margin-bottom:10px">🔔 Turn on alerts</button>' : ''}<div class="foot">${dots}<button class="btn block ${'PushManager' in window && !(isIOS() && !standalone()) ? 'ghost' : ''}" id="obNext">Let's go</button></div>`,
+    () => `<h1>Never miss a goal</h1><p>${isIOS() && !standalone() ? 'To get alerts on iPhone, add this app to your Home Screen first: tap <b>Share</b> → <b>Add to Home Screen</b>, then open it from there and turn alerts on in the <b>You</b> tab.' : 'Get a buzz for goals, puck drop, close games and finals for your teams.'}</p><div class="foot">${dots}${!(isIOS() && !standalone()) && 'PushManager' in window ? '<button class="btn block" id="obPush" style="margin-bottom:10px">🔔 Turn on alerts</button>' : ''}<button class="btn block ${'PushManager' in window && !(isIOS() && !standalone()) ? 'ghost' : ''}" id="obNext">Let's go</button></div>`,
   ];
   ob.innerHTML = `<div class="wrap step">${steps[step]()}</div>`;
   const next = $('#obNext', ob);

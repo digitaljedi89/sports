@@ -72,6 +72,7 @@ img{display:block}
 .heroes::-webkit-scrollbar{display:none}
 .hero{flex:none;width:min(100%,360px);scroll-snap-align:start;border-radius:22px;padding:16px 16px 14px;position:relative;overflow:hidden;background:linear-gradient(140deg,color-mix(in srgb,var(--c) 85%,#000) 0%,color-mix(in srgb,var(--c) 35%,#000) 70%,#050507 100%);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.16),0 14px 34px -12px color-mix(in srgb,var(--c) 60%,transparent);cursor:pointer;transition:transform .35s var(--spring)}
 .hero:active{transform:scale(.975)}
+.hero:only-child{width:100%}
 .hero::after{content:"";position:absolute;right:-30px;top:-30px;width:160px;height:160px;background:var(--logo) center/contain no-repeat;opacity:.13;transform:rotate(-8deg);pointer-events:none}
 .hero .tag{display:flex;align-items:center;gap:7px;font-size:11px;font-weight:700;letter-spacing:.1em;color:rgba(255,255,255,.75);text-transform:uppercase}
 .hero .tag .lg{width:22px;height:22px}
@@ -97,7 +98,7 @@ img{display:block}
 .game.fav::before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,color-mix(in srgb,var(--c) 18%,transparent),transparent 60%);pointer-events:none}
 .game .rows{display:flex;flex-direction:column;gap:7px;min-width:0;position:relative}
 .trow{display:flex;align-items:center;gap:10px;min-width:0}
-.trow img{width:30px;height:30px;flex:none}
+.trow img{width:34px;height:34px;flex:none}
 .trow .nm{flex:1;min-width:0;font-weight:600;font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .trow .nm small{color:var(--dim);font-weight:500;font-size:12px;margin-left:6px}
 .trow .s{font-family:var(--round);font-weight:700;font-size:22px;min-width:28px;text-align:right;font-variant-numeric:tabular-nums}
@@ -209,7 +210,7 @@ table.t tr.cut td{border-top:1.5px dashed rgba(255,255,255,.28)}
 
 .tgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(78px,1fr));gap:8px}
 .tpick{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 4px 10px;border-radius:16px;background:var(--card);box-shadow:inset 0 0 0 .5px var(--line);font-size:11.5px;font-weight:700;color:var(--dim);transition:transform .3s var(--spring),background .25s,box-shadow .25s;position:relative}
-.tpick img{width:40px;height:40px;transition:transform .35s var(--spring)}
+.tpick img{width:46px;height:46px;transition:transform .35s var(--spring)}
 .tpick.on{background:color-mix(in srgb,var(--c) 30%,var(--card));box-shadow:inset 0 0 0 1.5px var(--c);color:var(--text)}
 .tpick.on img{transform:scale(1.08)}
 .tpick.on::after{content:"✓";position:absolute;top:6px;right:8px;font-size:11px;color:#fff;background:var(--c);width:17px;height:17px;border-radius:50%;display:grid;place-items:center}
