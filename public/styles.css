@@ -355,3 +355,5 @@ body.in-chat .composer{display:block}
 .floatemoji{position:fixed;bottom:120px;z-index:80;pointer-events:none;animation:floatUp 2.2s cubic-bezier(.2,.6,.3,1) forwards}
 @keyframes floatUp{0%{transform:translateY(0) scale(.6);opacity:0}15%{opacity:1}100%{transform:translateY(-70vh) scale(1.2) rotate(20deg);opacity:0}}
 @media (min-width:900px){.composer{bottom:96px}}
+.xbtn{width:28px;height:28px;border-radius:50%;background:rgba(255,69,58,.18);color:#ff6961;font-size:18px;line-height:1;margin-left:8px;flex:none}
+.linkbtn{display:block;margin:18px auto 0;color:var(--dim);font-size:14px;text-decoration:underline}
