@@ -442,7 +442,7 @@ function drawGame() {
       ${pre ? '' : `<div class="sog"><span><b>${sogA}</b> shots</span><span>shots <b>${sogH}</b></span></div><div class="bar2"><i style="width:${(sogA / tot) * 100}%;background:${nhlColor(a.abbrev)}"></i><i style="width:${(sogH / tot) * 100}%;background:${nhlColor(h.abbrev)}"></i></div>`}
     </div>
     <div class="wrap" style="margin-bottom:12px">${segHTML('gctab', [['summary', 'Summary'], ['stats', 'Stats'], ['shots', 'Ice'], ['players', 'Players'], ['feed', 'Feed']], pg.tab, true)}</div>
-    <div id="gcbody">${pg.tab === 'summary' ? gameSummary(g) : pg.tab === 'stats' ? statsTab(g, pg) : pg.tab === 'shots' ? shotMap(g, pg.pbp) : pg.tab === 'feed' ? feedTab(g, pg.pbp) : playersTab(pg.box)}</div>`;
+    <div id="gcbody">${pg.tab === 'summary' ? gameSummary(g) : pg.tab === 'stats' ? statsTab(g, pg) : pg.tab === 'shots' ? shotMap(g, pg.pbp) : pg.tab === 'feed' ? feedTab(g, pg.pbp) : playersTab(pg.box, g)}</div>`;
   placeSegs(gc);
   if (prev && prev !== pg.lastScore) bumpScores([[g.id, a.score, h.score, a.abbrev, h.abbrev]]), (S.prevScores[g.id] = pg.lastScore);
 }
@@ -524,8 +524,9 @@ function shotMap(g, pbp) {
   return `<div class="wrap" style="margin-bottom:10px">${segHTML('icev', [['dots', 'Every shot'], ['heat', 'Heat map']], S.iceView || 'dots', true)}</div><div class="panel">${rink}<div class="legend"><span><i style="background:${ca}"></i>${g.awayTeam.abbrev} attacks ←</span><span>${g.homeTeam.abbrev} attacks →<i style="background:${ch}"></i></span><span>⊕ goal · faded = missed</span></div></div>
     <div class="panel"><h4>Shot momentum</h4>${chart}<div class="legend" style="padding-top:8px"><span><i style="background:${ca}"></i>${g.awayTeam.abbrev} ${na}</span><span><i style="background:${ch}"></i>${g.homeTeam.abbrev} ${nh}</span></div></div>`;
 }
-function playersTab(box) {
-  if (!box) { if (S.page && !S.page.box) loadGame(); return '<div class="wrap"><div class="skel" style="height:300px"></div></div>'; }
+function playersTab(box, g) {
+  if (g && nhlStatus(g).pre) return '<div class="empty"><div class="big">🧑‍🤝‍🧑</div>Player stats show up once the puck drops.</div>';
+  if (!box) return '<div class="wrap"><div class="skel" style="height:300px"></div></div>';
   const side = S.page.side || 'awayTeam';
   const pb = (box.playerByGameStats || {})[side] || {};
   const nm = (p) => (p.name && p.name.default) || '';
