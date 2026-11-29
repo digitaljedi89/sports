@@ -145,6 +145,7 @@ function route() {
   closeSheet();
   const h = location.hash.slice(1);
   const [a, b, c] = h.split('/');
+  if (a === 'admin') { history.replaceState(null, '', '#pool'); setTimeout(adminSheet, 300); return showTab('pool'); }
   if (a === 'game' && b && c) return openGame(b, c);
   closePage();
   const tab = ['scores', 'standings', 'pool', 'chat', 'you'].includes(a) ? a : 'scores';
@@ -613,7 +614,8 @@ async function drawCflStandings() {
 
 /* ============ POOL ============ */
 const poolMe = () => (S.pool && S.pool.me != null ? S.pool.me : null);
-const poolPin = (id) => store.get('pool.' + id + '.pin', null);
+const poolPin = (id) => store.get('pool.' + id + '.pin', null) || store.get('adminKey', null);
+const isPoolAdmin = () => !!store.get('adminKey', null);
 const bracketCache = {};
 async function bracket(season) {
   if (bracketCache[season] && Date.now() - bracketCache[season].t < 6e4) return bracketCache[season].v;
@@ -630,12 +632,12 @@ async function renderPool(v) {
   try { pools = await api('/api/pool'); } catch (e) { $('#pl').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const season = new Date().getMonth() >= 6 ? new Date().getFullYear() + 1 : new Date().getFullYear();
   $('#pl').innerHTML = `
-    ${pools.length ? `<div class="lbl">Your group's pools</div><div class="list">${pools.map((p) => `<div class="li" data-open-pool="${p.id}" style="cursor:pointer"><span style="font-size:24px">${p.demo ? '🧪' : '🏆'}</span><div class="grow"><b>${esc(p.name)}</b><small>${p.season} playoffs · ${p.members} people · ${p.drawn ? `${p.picks}/${p.members * 2} picks` : 'joining'}${p.demo ? ' · practice' : ''}</small></div>${p.mine ? '<span class="owner" style="margin-right:6px">you’re in</span>' : ''}<span style="color:var(--dim)">›</span></div>`).join('')}</div>` : `<div class="banner" style="margin-top:6px"><div class="k">HOW IT WORKS</div><h3>Pick 2 teams. Win the Cup.</h3><p>Everyone gets a random draft spot. Pick 1 also gets the last pick, pick 2 gets second-last, and so on. The app tracks every series, who's facing whom, and who's still alive.</p></div>`}
-    <div class="lbl">Start one</div>
+    ${pools.length ? `<div class="lbl">Your group's pools</div><div class="list">${pools.map((p) => `<div class="li" data-open-pool="${p.id}" style="cursor:pointer"><span style="font-size:24px">${p.demo ? '🧪' : '🏆'}</span><div class="grow"><b>${esc(p.name)}</b><small>${p.season} playoffs · ${p.members} people · ${p.drawn ? `${p.picks}/${p.members * 2} picks` : 'joining'}${p.demo ? ' · practice' : ''}</small></div>${p.mine ? '<span class="owner" style="margin-right:6px">you’re in</span>' : ''}<span style="color:var(--dim)">›</span></div>`).join('')}</div>` : `<div class="banner" style="margin-top:6px"><div class="k">HOW IT WORKS</div><h3>Pick 2 teams. Win the Cup.</h3><p>Everyone gets a random draft spot. Pick 1 also gets the last pick, pick 2 gets second-last, and so on. The app tracks every series, who's facing whom, and who's still alive.</p>${isPoolAdmin() ? '' : '<p style="margin-top:10px;color:var(--text)">When a pool starts, the commissioner will send you a link to join.</p>'}</div>`}
+    ${isPoolAdmin() ? `    <div class="lbl">Start one</div>
     <div class="list">
       <div class="li" data-new-pool="${season}" style="cursor:pointer"><span style="font-size:24px">🏒</span><div class="grow"><b>${season} Playoff Pool</b><small>The real thing. The draft opens when the bracket is set in April.</small></div><span style="color:var(--dim)">›</span></div>
       <div class="li" data-new-pool="2026" data-demo="1" style="cursor:pointer"><span style="font-size:24px">🧪</span><div class="grow"><b>Practice run: 2026 playoffs</b><small>Draft last spring's 16 teams and replay how it would've gone.</small></div><span style="color:var(--dim)">›</span></div>
-    </div>`;
+    </div>` : ''}`;
 }
 function newPoolSheet(season, demo) {
   sheet(`<h3>${demo ? 'Practice pool' : season + ' Playoff Pool'}</h3><p>${demo ? 'Uses the real 2026 bracket, so you can test the draft and then replay each round.' : 'You can draw the order any time; the draft opens once the bracket is set in April.'} After you create it, share the link and everyone joins themselves.</p>
@@ -652,7 +654,7 @@ function newPoolSheet(season, demo) {
       if (!ME.nick) { toast('Add your nickname'); btn.disabled = false; return; }
       const pin = $('#pPin', sh).value.trim();
       try {
-        const p = await api('/api/pool', { method: 'POST', body: { action: 'create', name: $('#pName', sh).value, season, demo, nick: ME.nick, pin, buyIn: +($('#pBuy', sh).value || 0) } });
+        const p = await api('/api/pool', { method: 'POST', body: { action: 'create', adminKey: store.get('adminKey', null), name: $('#pName', sh).value, season, demo, nick: ME.nick, pin, buyIn: +($('#pBuy', sh).value || 0) } });
         store.set('pool.' + p.id + '.pin', pin);
         closeSheet(); S.reveal = null; S.poolView = null; S.bRound = null; go('pool/' + p.id);
         setTimeout(() => sharePool(p), 600);
@@ -665,6 +667,15 @@ function sharePool(p) {
   if (navigator.share) navigator.share({ title: p.name, text, url }).catch(() => {});
   else navigator.clipboard.writeText(url).then(() => toast('Invite link copied')).catch(() => prompt('Copy this invite link:', url));
 }
+function adminSheet() {
+  const has = isPoolAdmin();
+  sheet(`<h3>Admin</h3><p>${has ? 'This phone has admin access: you can create pools and run every pool as commissioner.' : 'Enter the admin key to create pools and manage them from this phone.'}</p>
+    ${has ? '<button class="btn block ghost" id="adOff">Remove admin access from this phone</button>' : '<input class="field" id="adKey" autocapitalize="off" autocomplete="off" placeholder="Admin key"><button class="btn block" id="adOk" style="margin-top:12px">Unlock</button>'}`, (sh) => {
+    const ok = $('#adOk', sh);
+    if (ok) ok.onclick = async () => { const k = $('#adKey', sh).value.trim(); try { await api('/api/pool', { method: 'POST', body: { action: 'checkadmin', adminKey: k } }); store.set('adminKey', k); closeSheet(); toast('Admin unlocked'); render(); } catch (e) { toast(e.message); } };
+    const off = $('#adOff', sh); if (off) off.onclick = () => { store.set('adminKey', null); closeSheet(); toast('Admin access removed'); render(); };
+  });
+}
 function claimSheet() {
   const p = S.pool, open = p.members.map((m, i) => [m, i]).filter(([, i]) => !p.claimed[i]);
   sheet(`<h3>Which one's you?</h3><p>Your phone isn't linked to this pool yet. Tap your name. You only do this once.</p><div class="list">${open.map(([m, i]) => `<div class="li" data-claim="${i}" style="cursor:pointer"><span class="grow"><b>${esc(m)}</b></span><span style="color:var(--accent)">That's me</span></div>`).join('') || '<div class="li"><span class="grow" style="color:var(--dim)">Everyone is already linked. Ask the commissioner to add you.</span></div>'}</div>`);
@@ -672,7 +683,7 @@ function claimSheet() {
 
 let poolPoll = null;
 async function renderPoolDetail(v, id, quiet) {
-  if (!quiet) v.innerHTML = `<div class="wrap"><div class="nav" style="padding-left:0;padding-right:0;position:relative;background:none">${backBtn.replace('data-back', 'data-pool-back')}<span></span><button class="back" data-pool-menu style="font-size:15px">Commish</button></div><div id="pd"><div class="skel" style="height:300px"></div></div></div>`;
+  if (!quiet) v.innerHTML = `<div class="wrap"><div class="nav" style="padding-left:0;padding-right:0;position:relative;background:none">${backBtn.replace('data-back', 'data-pool-back')}<span></span>${poolPin(id) ? '<button class="back" data-pool-menu style="font-size:15px">Commish</button>' : ''}</div><div id="pd"><div class="skel" style="height:300px"></div></div></div>`;
   let p, br;
   try { [p, br] = await Promise.all([api('/api/pool/' + id), null]); br = await bracket(p.season); }
   catch (e) { $('#pd').innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
@@ -794,7 +805,7 @@ async function poolAction(action, extra = {}) {
   let pin = poolPin(p.id);
   if (['draw', 'undo', 'reset', 'delete', 'paid', 'buyin', 'add', 'remove', 'unclaim'].includes(action) && !pin) { toast('Commissioner PIN needed'); return; }
   try {
-    S.pool = await api('/api/pool/' + p.id, { method: 'POST', body: { action, pin, ...extra } });
+    S.pool = await api('/api/pool/' + p.id, { method: 'POST', body: { action, pin, adminKey: store.get('adminKey', null), ...extra } });
     buzz(12);
     if (action === 'delete') { go('pool'); toast('Pool deleted'); return; }
     if (action === 'draw') await drawAnimation(S.pool);

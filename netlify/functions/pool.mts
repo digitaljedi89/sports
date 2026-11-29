@@ -14,6 +14,7 @@ type Pool = {
   buyIn?: number; paid?: number[];
 };
 
+const adminKeyOk = (k: unknown) => { const want = (Netlify.env.get("POOL_ADMIN_KEY") || "").trim(); return !!want && String(k || "").trim() === want; };
 const store = () => getStore({ name: "pools", consistency: "strong" });
 const MAX = 8;
 
@@ -70,7 +71,9 @@ export default async (req: Request, context: Context) => {
   try { body = await req.json(); } catch { return bad("bad json"); }
 
   if (!id) {
+    if (body.action === "checkadmin") return adminKeyOk(body.adminKey) ? json({ ok: true }) : bad("That admin key isn't right.", 403);
     if (body.action !== "create") return bad("unknown action");
+    if (!adminKeyOk(body.adminKey)) return bad("Only the admin can create pools.", 403);
     const pin = String(body.pin || "");
     if (!/^\d{4,8}$/.test(pin)) return bad("Commissioner PIN must be 4–8 digits.");
     const season = Number(body.season);
@@ -93,7 +96,7 @@ export default async (req: Request, context: Context) => {
     if (got === null) return bad("pool not found", 404);
     const p = got.data as Pool;
     p.seats = seatsOf(p);
-    const isAdmin = body.pin != null && (await sha(String(body.pin) + p.id)) === p.adminHash;
+    const isAdmin = adminKeyOk(body.adminKey) || (body.pin != null && (await sha(String(body.pin) + p.id)) === p.adminHash);
     const needAdmin = ["draw", "undo", "reset", "delete", "rename", "buyin", "paid", "add", "remove", "unclaim"].includes(body.action);
     if (needAdmin && !isAdmin) return bad("Commissioner PIN is wrong.", 403);
     const mySeat = dev ? p.seats.indexOf(dev) : -1;
