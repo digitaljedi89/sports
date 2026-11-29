@@ -57,14 +57,15 @@ async function api(path, { ttl = 0, method = 'GET', body } = {}) {
 }
 
 async function loadNhlTeams() {
-  if (NHL.teams.length) return;
+  if (NHL.teams.length && S.standings) return;
   const cached = store.get('nhlTeams');
-  if (cached && Date.now() - cached.t < 864e5 * 3) setNhlTeams(cached.v);
+  if (!NHL.teams.length && cached && Date.now() - cached.t < 864e5 * 3) setNhlTeams(cached.v);
   try {
     const d = await api('/api/nhl/v1/standings/now', { ttl: 3e5 });
     S.standings = d.standings || [];
     const teams = S.standings.map((t) => ({ abbr: t.teamAbbrev.default, name: t.teamName.default, common: (t.teamCommonName || t.teamName).default, place: (t.placeName || {}).default || '', conf: t.conferenceName, div: t.divisionName }));
     if (teams.length) { setNhlTeams(teams); store.set('nhlTeams', { t: Date.now(), v: teams }); }
+    computeRecs();
   } catch (e) { if (!NHL.teams.length) throw e; }
 }
 function setNhlTeams(list) { NHL.teams = list.slice().sort((a, b) => a.name.localeCompare(b.name)); NHL.byAbbr = Object.fromEntries(NHL.teams.map((t) => [t.abbr, t])); }
@@ -562,7 +563,7 @@ async function renderStandings(v) {
     <div id="st-body"><div class="skel" style="height:400px"></div></div></div>`;
   placeSegs(v);
   try {
-    if (S.league === 'nhl') { if (!S.standings) await loadNhlTeams(); drawNhlStandings(); }
+    if (S.league === 'nhl') { await loadNhlTeams(); drawNhlStandings(); }
     else await drawCflStandings();
   } catch (e) { $('#st-body').innerHTML = `<div class="empty">Couldn't load standings.<br><small>${esc(e.message)}</small></div>`; }
 }
@@ -994,7 +995,7 @@ function computeRecs() { S.recs = Object.fromEntries((S.standings || []).map((t)
 /* ============ boot ============ */
 async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
-  loadNhlTeams().then(() => { computeRecs(); if (S.tab === 'scores') renderHeroes(); }).catch(() => {});
+  loadNhlTeams().then(() => { if (S.tab === 'scores' && S.league === 'nhl' && S.scoreCache[S.date]) drawNhlDay(S.scoreCache[S.date]); }).catch(() => {});
   if (!ME.onboarded || !ME.group) { onboarding(0); return; }
   route();
   // keep the subscription's team list fresh
