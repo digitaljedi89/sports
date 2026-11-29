@@ -793,7 +793,7 @@ function aggregateRecords({ past, pools }) {
   const get = (n) => all[rkey(n)] || (all[rkey(n)] = { name: canon[rkey(n)] || n, titles: 0, seconds: 0, years: 0, gw: 0, gl: 0, sw: 0, sl: 0, r1: 0, sweeps: 0, swept: 0, civil: 0, h2h: {} });
   // champions wall: typed-in winners, plus finished pools (a typed-in year wins over a pool of the same year)
   // spell names the way they appear in the pools ("dan" typed in → "Dan")
-  const canon = ME.nick ? { [rkey(ME.nick)]: ME.nick } : {}; for (const x of [...past].sort((a, b) => a.year - b.year)) for (const n of [x.name, x.second]) if (n) canon[rkey(n)] = n; for (const pr of [...pools].sort((a, b) => a.season - b.season)) for (const r of Object.values(pr.per)) canon[rkey(r.name)] = r.name;
+  const canon = {}; for (const x of [...past].sort((a, b) => a.year - b.year)) for (const n of [x.name, x.second]) if (n) canon[rkey(n)] = n; if (ME.nick) canon[rkey(ME.nick)] = ME.nick; for (const pr of [...pools].sort((a, b) => a.season - b.season)) for (const r of Object.values(pr.per)) canon[rkey(r.name)] = r.name;
   const nm = (n) => (n ? canon[rkey(n)] || n : n);
   const wall = past.map((x) => ({ ...x, name: nm(x.name), second: nm(x.second), manual: true }));
   const typedYears = new Set(past.map((x) => x.year));
