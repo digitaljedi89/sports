@@ -47,7 +47,7 @@ const ME = Object.assign({ group: '', nick: '', nhl: [], cfl: [], alerts: { goal
 ME.cfl = []; // CFL removed
 ME.alerts = Object.assign({ goals: true, start: true, final: true, close: true, pool: true, chat: true }, ME.alerts || {});
 if (!ME.deviceId) ME.deviceId = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
-const saveMe = () => { store.set('me', ME); queueSubSync(); };
+const saveMe = () => { store.set('me', ME); queueSubSync(); queueProfile(); };
 const S = {
   tab: 'scores', league: 'nhl', date: hockeyToday(),
   standView: store.get('standView', 'div'), page: null, poll: null,
@@ -1035,6 +1035,42 @@ function queueSubSync() {
   subT = setTimeout(async () => { try { const reg = await navigator.serviceWorker.ready; const sub = await reg.pushManager.getSubscription(); if (sub) await saveSub(sub); } catch (e) {} }, 800);
 }
 
+/* ============ carry setup into the Home Screen app (iPhone keeps its storage separate) ============ */
+let profT;
+function queueProfile() { clearTimeout(profT); profT = setTimeout(saveProfile, 700); }
+async function saveProfile() {
+  if (standalone() || !ME.onboarded || !ME.group) return;
+  try {
+    const r = await api('/api/profile', { method: 'POST', body: { token: store.get('restoreToken', null), profile: { group: ME.group, nick: ME.nick, nhl: ME.nhl, alerts: ME.alerts, deviceId: ME.deviceId } } });
+    store.set('restoreToken', r.token);
+    pointManifest(r.token);
+  } catch (e) {}
+}
+function pointManifest(token) {
+  const l = $('link[rel="manifest"]'); if (l) l.href = '/api/manifest/' + token;
+  // iPhone may use the address bar instead of the manifest, so carry the code there too (only honoured inside the installed app)
+  const u = new URL(location.href); u.searchParams.set('restore', token); history.replaceState(null, '', u.pathname + u.search + u.hash);
+}
+async function restoreFromCode() {
+  const q = new URLSearchParams(location.search), t = q.get('restore');
+  if (!t) return false;
+  const clean = () => history.replaceState(null, '', location.pathname + location.hash);
+  if (!standalone() || ME.onboarded) { if (standalone()) clean(); return false; } // only a freshly installed app restores
+  try {
+    const r = await fetch('/api/profile/' + encodeURIComponent(t)); if (!r.ok) throw new Error();
+    const d = await r.json();
+    Object.assign(ME, { group: d.group, nick: d.nick, nhl: d.nhl || [], deviceId: d.deviceId || ME.deviceId, onboarded: true, subscribed: false });
+    ME.alerts = Object.assign({ goals: true, start: true, final: true, close: true, pool: true, chat: true }, d.alerts || {});
+    store.set('me', ME); clean();
+    return true;
+  } catch (e) { clean(); return false; }
+}
+function welcomeBackSheet() {
+  sheet(`<div style="display:flex;justify-content:center;margin:4px 0 10px"><img src="/icons/icon-192.png?v=2" style="width:72px;height:72px;border-radius:18px" alt=""></div><h3 style="text-align:center">You're all set${ME.nick ? ', ' + esc(ME.nick) : ''} 👊</h3><p style="text-align:center">Your teams and pools came across from Safari. One last thing: turn on alerts so you get goals and your pool picks.</p><button class="btn block" id="wbPush">🔔 Turn on alerts</button><button class="btn block ghost" style="margin-top:8px" onclick="document.getElementById('scrim').click()">Later</button>`, (sh) => {
+    $('#wbPush', sh).onclick = async () => { closeSheet(); await enablePush(); };
+  });
+}
+
 /* ============ onboarding ============ */
 function onboarding(step = 0) {
   let ob = $('.ob'); if (!ob) { ob = document.createElement('div'); ob.className = 'ob'; document.body.appendChild(ob); }
@@ -1060,7 +1096,7 @@ function onboarding(step = 0) {
       store.set('me', ME);
     }
     if (step === 1) { const n = $('#obNick', ob).value.trim(); if (!n) { toast('Pick a nickname — it’s how the guys see you'); $('#obNick', ob).focus(); return; } ME.nick = n; store.set('me', ME); }
-    if (step === 3) { ME.onboarded = true; saveMe(); ob.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(1.04)' }], { duration: 380, easing: 'ease-in' }).onfinish = () => ob.remove(); route(); return; }
+    if (step === 3) { ME.onboarded = true; saveMe(); saveProfile(); ob.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(1.04)' }], { duration: 380, easing: 'ease-in' }).onfinish = () => ob.remove(); route(); return; }
     onboarding(step + 1);
   };
 }
@@ -1185,11 +1221,14 @@ function computeRecs() { S.recs = Object.fromEntries((S.standings || []).map((t)
 /* ============ boot ============ */
 async function boot() {
   const q = new URLSearchParams(location.search);
-  if (q.get('g')) { if (!ME.group) { ME.group = q.get('g'); store.set('me', ME); } history.replaceState(null, '', location.pathname + location.hash); }
+  if (q.get('g')) { if (!ME.group) { ME.group = q.get('g'); store.set('me', ME); } q.delete('g'); history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash); }
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
   loadNhlTeams().then(() => { if (S.tab === 'scores' && S.league === 'nhl' && S.scoreCache[S.date]) drawNhlDay(S.scoreCache[S.date]); }).catch(() => {});
+  const restored = await restoreFromCode();
   if (!ME.onboarded || !ME.group) { onboarding(0); return; }
   route();
+  if (restored) setTimeout(welcomeBackSheet, 700);
+  else if (!standalone()) { const t = store.get('restoreToken', null); if (t) pointManifest(t); queueProfile(); }
   setTimeout(initChat, 1200);
   // keep the subscription's team list fresh
   queueSubSync();
