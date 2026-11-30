@@ -68,7 +68,6 @@ export const SOURCES: Source[] = [
   } },
   { name: "Daily Faceoff", run: async () => rss(await get("https://www.dailyfaceoff.com/feed", "text"), "Daily Faceoff") },
   { name: "Sportsnet", run: async () => rss(await get("https://www.sportsnet.ca/hockey/nhl/feed/", "text"), "Sportsnet") },
-  { name: "Winnipeg Free Press", run: async () => rss(await get("https://www.winnipegfreepress.com/rss/?path=%2Fsports%2Fhockey%2Fjets", "text"), "Free Press").map((i) => ({ ...i, teams: i.teams.includes("WPG") ? i.teams : ["WPG", ...i.teams] })) },
   { name: "Transactions", run: async () => {
     const d: any = await get("https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/transactions", "json");
     return (d.transactions || []).slice(0, 80).map((t: any) => {
@@ -90,9 +89,14 @@ export async function injuries(): Promise<Injury[]> {
   return out.filter((x) => x.team && x.name);
 }
 
+// NHL hockey only: a story has to name an NHL team or be clearly about the NHL (no PWHL, other sports, TV polls…)
+const HOCKEY = /\b(NHL|hockey|Stanley Cup|goalie|goaltender|defen[cs]eman|power play|hat trick|AHL|trade deadline|Hart Trophy|Vezina|Norris|Selke|Calder|4 Nations|Olympic)\b/i;
+const NOT_NHL = /\b(PWHL|NCAA|CHL|OHL|WHL|QMJHL|NFL|NBA|MLB|MLS|WNBA|CFL|soccer|basketball|baseball|football|Ted Lasso|TV shows?)\b/i;
+export const isHockey = (it: Item) => it.kind === "move" || (!NOT_NHL.test(it.title) && (it.teams.length > 0 || HOCKEY.test(it.title + " " + it.summary)));
+
 export function merge(items: Item[]): Item[] {
   const seen = new Set<string>(), out: Item[] = [];
-  for (const it of items.sort((a, b) => b.at - a.at)) {
+  for (const it of items.filter(isHockey).sort((a, b) => b.at - a.at)) {
     const k = it.kind === "move" ? it.id : it.title.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 60);
     if (seen.has(k) || seen.has(it.id)) continue;
     seen.add(k); seen.add(it.id); out.push(it);

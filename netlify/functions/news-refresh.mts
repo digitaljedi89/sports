@@ -15,7 +15,7 @@ export default async () => {
     try { const r = await src.run(); sources[src.name] = `ok ${r.length}`; return r; }
     catch (e: any) {
       sources[src.name] = "error: " + String(e?.message || e).slice(0, 80);
-      return prev.items.filter((i) => (src.name === "Transactions" ? i.kind === "move" : i.src === src.name || (src.name === "Winnipeg Free Press" && i.src === "Free Press")));
+      return prev.items.filter((i) => (src.name === "Transactions" ? i.kind === "move" : i.src === src.name));
     }
   }));
   let inj = prev.injuries, injAt = prev.injAt;

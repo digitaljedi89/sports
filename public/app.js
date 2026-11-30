@@ -984,7 +984,7 @@ async function renderNews(v) {
       const teams = Object.keys(by).sort((a, b) => (ME.nhl.includes(b) - ME.nhl.includes(a)) || a.localeCompare(b));
       html = teams.map((t) => `<div class="lbl inj"><img class="tl lg" src="${nhlLogo(t)}" alt="">${esc((NHL.teams.find((x) => x.abbrev === t) || {}).name || t)} <span class="dim">${by[t].length}</span></div><div class="list">${by[t].sort((a, b) => b.date - a.date).map(injRow).join('')}</div>`).join('') || '<div class="empty">No injuries listed.</div>';
     }
-    el.innerHTML = html + `<div class="empty" style="padding:18px 6px 4px;font-size:12px;text-align:left">From ESPN, NHL.com, Daily Faceoff, Sportsnet and the Free Press. Tap a story to read it at the source. Updated ${d.updated ? (sinceStr(d.updated) === 'now' ? 'just now' : sinceStr(d.updated) + ' ago') : '—'}.</div>`;
+    el.innerHTML = html + `<div class="empty" style="padding:18px 6px 4px;font-size:12px;text-align:left">From ESPN, NHL.com, Daily Faceoff and Sportsnet. Tap a story to read it at the source. Updated ${d.updated ? (sinceStr(d.updated) === 'now' ? 'just now' : sinceStr(d.updated) + ' ago') : '—'}.</div>`;
   };
   draw();
   const qi = $('#nq'); qi.oninput = () => { NEWS.q = qi.value; draw(); };
