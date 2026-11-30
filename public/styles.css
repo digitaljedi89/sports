@@ -439,3 +439,14 @@ body.in-chat .composer{display:block}
 .dim { color: var(--dim); font-weight: 500; }
 .lbl.inj { display: flex; align-items: center; gap: 8px; }
 .tabs button { font-size: 10px; }
+
+/* ---- v5: extra top clearance (~5 mm) + tab bar docked to the bottom edge ---- */
+.view{padding-top:calc(var(--sat) + 27px)}
+.nav{padding-top:calc(var(--sat) + 27px)}
+.ob{padding-top:calc(var(--sat) + 49px)}
+.sheet{max-height:calc(100% - var(--sat) - 39px)}
+.tabs,.tabs.hide{left:0;right:0;bottom:0;transform:none;border-radius:0;justify-content:space-around;gap:0;padding:6px 6px calc(var(--sab) + 4px);background:rgba(22,22,26,.82);box-shadow:inset 0 .5px 0 rgba(255,255,255,.14)}
+.tabs.hide{transform:translateY(105%);opacity:0}
+.tabs button{flex:1;width:auto;max-width:84px;border-radius:14px}
+.composer{bottom:calc(var(--sab) + 66px)}
+@media (min-width:900px){.tabs{bottom:0}.composer{bottom:calc(var(--sab) + 66px)}}
