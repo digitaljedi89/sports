@@ -22,7 +22,7 @@ export default async (req: Request, context: Context) => {
       nick: typeof body.nick === "string" ? body.nick.slice(0, 24) : undefined,
       nhl: clean(body.nhl),
       cfl: clean(body.cfl),
-      prefs: { goals: p.goals !== false, start: p.start !== false, final: p.final !== false, close: p.close !== false, pool: p.pool !== false, chat: p.chat !== false },
+      prefs: { goals: p.goals !== false, start: p.start !== false, final: p.final !== false, close: p.close !== false, pool: p.pool !== false, chat: p.chat !== false, trades: p.trades !== false },
       sub,
       updated: Date.now(),
     };

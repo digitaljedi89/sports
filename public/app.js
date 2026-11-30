@@ -45,7 +45,7 @@ const NHL = { teams: [], byAbbr: {} }; // filled from standings
 /* ============ state ============ */
 const ME = Object.assign({ group: '', nick: '', nhl: [], cfl: [], alerts: { goals: true, start: true, final: true, close: true, pool: true }, deviceId: '', subscribed: false, onboarded: false }, store.get('me', {}));
 ME.cfl = []; // CFL removed
-ME.alerts = Object.assign({ goals: true, start: true, final: true, close: true, pool: true, chat: true }, ME.alerts || {});
+ME.alerts = Object.assign({ goals: true, start: true, final: true, close: true, pool: true, chat: true, trades: true }, ME.alerts || {});
 if (!ME.deviceId) ME.deviceId = (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const saveMe = () => { store.set('me', ME); queueSubSync(); queueProfile(); };
 const S = {
@@ -200,7 +200,8 @@ function route() {
   if (a === 'admin') { history.replaceState(null, '', '#pool'); setTimeout(adminSheet, 300); return showTab('pool'); }
   if (a === 'game' && b && c) return openGame(b, c);
   closePage();
-  const tab = ['scores', 'standings', 'pool', 'chat', 'you'].includes(a) ? a : 'scores';
+  const tab = ['scores', 'news', 'standings', 'pool', 'chat', 'you'].includes(a) ? a : 'scores';
+  if (a === 'news' && b) S.newsSeg = b;
   S.poolId = a === 'pool' ? b || null : null;
   if (a === 'chat') CHAT.room = b || CHAT.room || 'general';
   showTab(tab);
@@ -219,6 +220,7 @@ function showTab(tab) {
 function render() {
   const v = $('#view');
   if (S.tab === 'scores') renderScores(v);
+  else if (S.tab === 'news') renderNews(v);
   else if (S.tab === 'standings') renderStandings(v);
   else if (S.tab === 'pool') renderPool(v);
   else if (S.tab === 'chat') renderChat(v);
@@ -926,6 +928,71 @@ async function adminPicsSheet() {
   });
 }
 
+/* ============ NEWS ============ */
+const NEWS = { data: store.get('newsCache', null), t: 0, q: '', mine: store.get('newsMine', false) };
+async function loadNews(force) {
+  if (!force && NEWS.data && Date.now() - NEWS.t < 60e3) return NEWS.data;
+  const d = await api('/api/news'); NEWS.data = d; NEWS.t = Date.now();
+  try { store.set('newsCache', { ...d, items: d.items.slice(0, 80), injuries: [] }); } catch (e) {}
+  return d;
+}
+const sinceStr = (t) => { const m = Math.round((Date.now() - t) / 60e3); return m < 1 ? 'now' : m < 60 ? m + 'm' : m < 1440 ? Math.round(m / 60) + 'h' : Math.round(m / 1440) + 'd'; };
+const mineFirst = (teams) => (teams || []).some((t) => ME.nhl.includes(t));
+const teamDots = (teams) => (teams || []).slice(0, 4).map((t) => `<img class="tl" src="${nhlLogo(t)}" alt="${t}" title="${t}">`).join('');
+function newsCard(it) {
+  return `<a class="nc" href="${esc(it.url)}" target="_blank" rel="noopener"><div class="nb"><div class="nm">${it.kind === 'rumor' ? '<span class="rum">TRADE TALK</span>' : ''}<b>${esc(it.src)}</b> · ${sinceStr(it.at)}${teamDots(it.teams)}</div><div class="nt">${esc(it.title)}</div>${it.summary ? `<div class="ns">${esc(it.summary)}</div>` : ''}</div>${it.img ? `<img class="ni" src="${esc(it.img)}" alt="" loading="lazy" onerror="this.remove()">` : ''}</a>`;
+}
+function moveRow(it) {
+  const t = it.teams && it.teams[0];
+  return `<div class="mv ${it.trade ? 'trade' : ''}">${t ? `<img class="tl lg" src="${nhlLogo(t)}" alt="">` : ''}<div class="grow"><div class="nm">${it.trade ? '<span class="rum hot">TRADE</span>' : ''}<b>${esc(it.src)}</b> · ${sinceStr(it.at)}</div><div class="md">${esc(it.title)}</div></div></div>`;
+}
+function injRow(i) { return `<div class="mv"><div class="grow"><div class="md"><b>${esc(i.name)}</b>${i.pos ? ` <span class="dim">${esc(i.pos)}</span>` : ''} <span class="st ${/out|ir|reserve/i.test(i.status) ? 'out' : ''}">${esc(i.status)}</span></div>${i.comment ? `<div class="ns">${esc(i.comment)}</div>` : ''}${i.ret ? `<div class="nm">Expected back ${esc(new Date(String(i.ret).slice(0, 10) + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' }))}</div>` : ''}</div></div>`; }
+async function renderNews(v) {
+  const seg = S.newsSeg || 'latest';
+  v.innerHTML = `<div class="wrap"><div class="head"><div><div class="sub">AROUND THE LEAGUE</div><h1>News</h1></div></div>
+    <input class="field search" id="nq" type="search" placeholder="Search a player or team" value="${esc(NEWS.q)}" autocomplete="off">
+    <div style="margin:12px 0">${segHTML('newsseg', [['latest', 'Latest'], ['moves', 'Trade Watch'], ['injuries', 'Injuries']], seg, true)}</div>
+    ${ME.nhl.length ? `<label class="rtoggle mine"><input type="checkbox" id="nmine" ${NEWS.mine ? 'checked' : ''}><span>Only my teams (${ME.nhl.join(', ')})</span></label>` : ''}
+    <div id="nl">${NEWS.data ? '' : '<div class="skel"></div><div class="skel"></div>'}</div></div>`;
+  placeSegs(v);
+  const draw = () => {
+    const el = $('#nl'); if (!el || !NEWS.data) return;
+    const d = NEWS.data, q = NEWS.q.trim().toLowerCase();
+    const match = (...xs) => !q || xs.join(' ').toLowerCase().includes(q);
+    const mineOk = (teams) => !NEWS.mine || mineFirst(teams);
+    const items = d.items || [];
+    let html = '';
+    if (q) {
+      const n = items.filter((i) => match(i.title, i.summary, (i.teams || []).join(' '), i.src));
+      const inj = (d.injuries || []).filter((i) => match(i.name, i.team, i.status, i.comment || ''));
+      html = (inj.length ? `<div class="lbl">Injuries</div><div class="list">${inj.slice(0, 20).map((i) => injRow(i).replace('<div class="grow">', `<img class="tl lg" src="${nhlLogo(i.team)}" alt=""><div class="grow">`)).join('')}</div>` : '')
+        + (n.length ? `<div class="lbl">Stories & moves</div>${n.slice(0, 60).map((i) => (i.kind === 'move' ? `<div class="list">${moveRow(i)}</div>` : newsCard(i))).join('')}` : '')
+        || `<div class="empty">Nothing on “${esc(NEWS.q)}” in the last 10 days.</div>`;
+    } else if (seg === 'latest') {
+      const n = items.filter((i) => i.kind !== 'move' && mineOk(i.teams));
+      const mine = NEWS.mine ? [] : n.filter((i) => mineFirst(i.teams)).slice(0, 3);
+      html = (mine.length ? `<div class="lbl">Your teams</div>${mine.map(newsCard).join('')}<div class="lbl">Everything</div>` : '') + (n.filter((i) => !mine.includes(i)).map(newsCard).join('') || '<div class="empty">No stories yet.</div>');
+    } else if (seg === 'moves') {
+      const mv = items.filter((i) => i.kind === 'move' && mineOk(i.teams));
+      const trades = mv.filter((i) => i.trade), rum = items.filter((i) => i.kind === 'rumor' && mineOk(i.teams));
+      html = (trades.length ? `<div class="lbl">Trades</div><div class="list">${trades.slice(0, 15).map(moveRow).join('')}</div>` : '')
+        + `<div class="lbl">Rumours & reports</div>${rum.slice(0, 25).map(newsCard).join('') || '<div class="empty" style="padding:14px 6px;text-align:left">Quiet on the rumour front.</div>'}`
+        + `<div class="lbl">All roster moves</div><div class="list">${mv.filter((i) => !i.trade).slice(0, 40).map(moveRow).join('') || '<div class="li"><span class="grow" style="color:var(--dim)">No moves yet.</span></div>'}</div>`;
+    } else {
+      const by = {};
+      (d.injuries || []).filter((i) => mineOk([i.team])).forEach((i) => (by[i.team] = by[i.team] || []).push(i));
+      const teams = Object.keys(by).sort((a, b) => (ME.nhl.includes(b) - ME.nhl.includes(a)) || a.localeCompare(b));
+      html = teams.map((t) => `<div class="lbl inj"><img class="tl lg" src="${nhlLogo(t)}" alt="">${esc((NHL.teams.find((x) => x.abbrev === t) || {}).name || t)} <span class="dim">${by[t].length}</span></div><div class="list">${by[t].sort((a, b) => b.date - a.date).map(injRow).join('')}</div>`).join('') || '<div class="empty">No injuries listed.</div>';
+    }
+    el.innerHTML = html + `<div class="empty" style="padding:18px 6px 4px;font-size:12px;text-align:left">From ESPN, NHL.com, Daily Faceoff, Sportsnet and the Free Press. Tap a story to read it at the source. Updated ${d.updated ? (sinceStr(d.updated) === 'now' ? 'just now' : sinceStr(d.updated) + ' ago') : '—'}.</div>`;
+  };
+  draw();
+  const qi = $('#nq'); qi.oninput = () => { NEWS.q = qi.value; draw(); };
+  const mi = $('#nmine'); if (mi) mi.onchange = () => { NEWS.mine = mi.checked; store.set('newsMine', NEWS.mine); draw(); };
+  try { await loadNews(); if (S.tab === 'news') draw(); } catch (e) { const el = $('#nl'); if (el && !NEWS.data) el.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+}
+setInterval(() => { if (S.tab === 'news' && document.visibilityState === 'visible') loadNews(true).then(() => { if (S.tab === 'news' && !$('#sheet.on') && document.activeElement?.id !== 'nq') renderNews($('#view')); }).catch(() => {}); }, 180000);
+
 /* ============ POOL RECORDS ============ */
 // Game W-L = every playoff game your teams play (from the series score, e.g. 4–2). Series W-L = series your teams win or lose.
 const rkey = (n) => String(n || '').trim().toLowerCase();
@@ -1313,7 +1380,7 @@ function drawAlerts() {
   else if (ME.subscribed && Notification.permission === 'granted') top = `<div class="li"><span style="font-size:22px">🔔</span><span class="grow"><b>Alerts are on</b><small>For ${ME.nhl.join(', ') || 'no teams yet — pick some below'}</small></span><button class="btn ghost" style="height:34px;padding:0 12px;font-size:13px" data-test-push>Test</button></div>`;
   else top = `<div class="li"><span style="font-size:22px">🔕</span><span class="grow"><b>Alerts are off</b><small>${Notification.permission === 'denied' ? 'Notifications are blocked in Settings for this app.' : 'Goals, puck drop, finals, close games.'}</small></span><button class="btn" style="height:36px;padding:0 14px;font-size:14px" data-enable-push>Turn on</button></div>`;
   const tog = (k, label, sub) => `<div class="li"><span class="grow">${label}<small>${sub}</small></span><button class="switch ${ME.alerts[k] ? 'on' : ''}" data-pref="${k}" role="switch" aria-checked="${!!ME.alerts[k]}"></button></div>`;
-  box.innerHTML = `<div class="list">${top}${tog('goals', 'Goals', 'Scorer, assists and the new score')}${tog('start', 'Puck drop', 'When your team’s game starts')}${tog('close', 'Close & late', 'Tied or one-goal game, under 5 min left')}${tog('final', 'Final score', 'Win or loss, as soon as it ends')}${tog('pool', 'Pool results', 'When your pool teams win or lose a series')}${tog('chat', 'Chat messages', 'When the guys post in the chat')}</div>`;
+  box.innerHTML = `<div class="list">${top}${tog('goals', 'Goals', 'Scorer, assists and the new score')}${tog('trades', 'Trades & signings', 'When your teams make a trade or sign someone')}${tog('start', 'Puck drop', 'When your team’s game starts')}${tog('close', 'Close & late', 'Tied or one-goal game, under 5 min left')}${tog('final', 'Final score', 'Win or loss, as soon as it ends')}${tog('pool', 'Pool results', 'When your pool teams win or lose a series')}${tog('chat', 'Chat messages', 'When the guys post in the chat')}</div>`;
 }
 
 /* ============ push ============ */
@@ -1428,6 +1495,7 @@ document.addEventListener('click', (e) => {
     else if (id === 'feedv') { S.feedView = v; drawGame(); }
     else if (id === 'chatroom') { openRoom(v); }
     else if (id === 'side') { S.page.side = v; drawGame(); }
+    else if (id === 'newsseg') { S.newsSeg = v; history.replaceState(null, '', '#news/' + v); renderNews($('#view')); }
     else if (id === 'pooltop') { S.poolTop = v; renderPool($('#view')); }
     else if (id === 'poolv') { S.poolView = v; renderPoolDetail($('#view'), S.poolId, true); }
     return;

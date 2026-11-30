@@ -1,7 +1,7 @@
 import { getStore } from "@netlify/blobs";
 import { sendNotification, setVapidDetails } from "web-push";
 
-export type Prefs = { goals: boolean; start: boolean; final: boolean; close: boolean; pool: boolean; chat?: boolean };
+export type Prefs = { goals: boolean; start: boolean; final: boolean; close: boolean; pool: boolean; chat?: boolean; trades?: boolean };
 export type Device = {
   id: string;
   nick?: string;
